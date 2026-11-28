@@ -80,6 +80,7 @@ fn build() -> [u8; 32] {
             "VICTORY_BVH_BOUNDS",
             "VICTORY_LDS_LOOP_ATOMICS",
             "VICTORY_LDS_BOUNDS",
+            "VICTORY_LDS_BOUNDS_EXEMPT",
         ] {
             bytes.extend_from_slice(name.as_bytes());
             bytes.push(b'=');
@@ -141,8 +142,12 @@ fn translate_with_choice(container: &[u8]) -> Result<HostShader, String> {
     let hash = blake3::hash(container).to_hex();
     let choice = victory_shader::emit::paired_choice(&hash[..16]);
     let default = choice == Some(true) && victory_shader::emit::paired_by_default(&hash[..16]);
-    victory_shader::emit::with_paired_default(default, || {
-        victory_shader::emit::with_paired_choice(choice, || victory_shader::emit::translate(container))
+    // The container's name as run logs give it, for the settings that name
+    // programs (`VICTORY_LDS_BOUNDS_EXEMPT`; trustno1-coder/VIctory-NVIDIA#938).
+    victory_shader::emit::with_program(&hash[..16], || {
+        victory_shader::emit::with_paired_default(default, || {
+            victory_shader::emit::with_paired_choice(choice, || victory_shader::emit::translate(container))
+        })
     })
     .map_err(|e| e.to_string())
 }
