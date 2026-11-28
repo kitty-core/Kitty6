@@ -1,10 +1,12 @@
 # Draws Kitty6's README charts (docs/charts/*.svg, light and dark) from the
-# frame probes victory writes (%LOCALAPPDATA%\victory\probes\<run>.csv, see
-# docs/probes.md). Only our own measurements go in: no title data.
+# run probes victory writes (%LOCALAPPDATA%\victory\probes\<run>.csv, one row a
+# second; scripts\kitty6.ps1 names them). Only our own measurements go in: no
+# title data.
 #
-#   python tools/charts/charts.py docs/charts
+#   python tools/charts/charts.py docs/charts [run]      run: the probe shown second by second
+#
+# CHARTS_PNG=<dir> also writes PNGs, to look at.
 import csv
-import glob
 import os
 import statistics as st
 import sys
@@ -19,63 +21,47 @@ plt.rcParams["font.family"] = ["Segoe UI", "Arial", "DejaVu Sans"]
 
 PROBES = os.path.join(os.environ["LOCALAPPDATA"], "victory", "probes")
 OUT = sys.argv[1] if len(sys.argv) > 1 else "docs/charts"
-# The run shown second by second, and its world time.
-RUN = "D2-pr237"
-WORLD_SECONDS = 45
+RUN = sys.argv[2] if len(sys.argv) > 2 else "fox-paired"
+# "In the world": the F3 panel's rule, 2,500 draws or more a frame.
+WORLD_DRAWS = 2500
+# The draws-and-fps chart: the old tree's README reference run against runs on foxhound.
+OLD = ["D2-pr237"]
+FOX = ["fox-k6a", "fox-cap", RUN]
 
 THEMES = {
     "light": dict(surface="#fcfcfb", ink="#0b0b0b", ink2="#52514e", muted="#898781", grid="#e1e0d9",
-                  axis="#c3c2b7", s1="#2a78d6", s2="#eb6834", other="#c3c2b7"),
+                  axis="#c3c2b7", s1="#2a78d6", s2="#eb6834", s3="#1f9e74", other="#a3a29b"),
     "dark": dict(surface="#1a1a19", ink="#f0efec", ink2="#c3c2b7", muted="#898781", grid="#2c2c2a",
-                 axis="#383835", s1="#3987e5", s2="#d95926", other="#52514e"),
+                 axis="#383835", s1="#3987e5", s2="#d95926", s3="#2bb386", other="#6b6a65"),
 }
+SETUP = "RTX 4070 12 GB, 32 GB RAM, diagnostics build, Series S profile, no DLSS"
 
-# What changed at a run, for the progress chart.
-NOTES = {
-    "A-base": "start: upstream defaults",
-    "F-mix4": "buffer copies\non the card",
-    "H-merged1": "a merge brings back a lock\nthe recording threads queue on",
-    "N-fix1": "lock fix: copies reused\noutside the global lock",
-    "D2-pr237": "NVIDIA descriptor and\nreadback merges",
-    "H-seriesx": "Series X\nprofile",
-}
-NOTES_BELOW = {"H-seriesx", "A-base", "H-merged1"}
 
-# Each project's own figure as the GTA VI PC Race tracker listed it on 26 Nov 2026.
-TRACKER = [
-    ("Vice-Tay", 21.6), ("VIctory-7900XTX", 22.0), ("VIctory-NVIDIA", 21.0), ("Kitty6", 20.5),
-    ("klbf-lab", 14.0), ("VI-BR-PORT", 12.0), ("VIctory-RDNA", 12.1), ("Kelvaroq", 10.0),
-]
+def num(x, k):
+    try:
+        return float(x[k])
+    except (KeyError, TypeError, ValueError):
+        return 0.0
+
+
+def rows(name):
+    path = os.path.join(PROBES, name + ".csv")
+    if not os.path.exists(path):
+        return []
+    with open(path, newline="") as f:
+        return [x for x in csv.DictReader(f) if num(x, "fps") > 0]
 
 
 def preview(fig, stem):
-    # CHARTS_PNG=<dir>: also PNGs, to look at.
     d = os.environ.get("CHARTS_PNG")
     if d:
         fig.savefig(os.path.join(d, stem + ".png"), facecolor=fig.get_facecolor(), dpi=110)
 
 
-def rows(name):
-    with open(os.path.join(PROBES, name + ".csv"), newline="") as f:
-        return list(csv.DictReader(f))
-
-
-def world(r):
-    end = float(r[-1]["t_s"])
-    return [x for x in r if float(x["t_s"]) >= end - WORLD_SECONDS and float(x["fps"]) > 0]
-
-
-def runs():
-    files = sorted(glob.glob(os.path.join(PROBES, "*.csv")), key=os.path.getmtime)
-    out = []
-    for f in files:
-        name = os.path.basename(f)[:-4]
-        if name.startswith("probe-"):
-            continue
-        w = world(rows(name))
-        if len(w) >= 8:
-            out.append((name, st.median(float(x["fps"]) for x in w)))
-    return out
+def save(fig, t, stem):
+    fig.savefig(f"{OUT}/{stem}.svg", facecolor=t["surface"])
+    preview(fig, stem)
+    plt.close(fig)
 
 
 def style(ax, fig, t, ylabel=None):
@@ -92,126 +78,138 @@ def style(ax, fig, t, ylabel=None):
 
 
 def title(fig, t, head, sub):
-    fig.text(0.012, 0.965, head, color=t["ink"], fontsize=13, weight="bold", va="top")
-    fig.text(0.012, 0.885, sub, color=t["ink2"], fontsize=9, va="top")
+    fig.text(0.012, 0.975, head, color=t["ink"], fontsize=13, weight="bold", va="top")
+    fig.text(0.012, 0.915, sub, color=t["ink2"], fontsize=9, va="top")
 
 
-def ref(ax, t, y, label, left=False):
+def ref(ax, t, y, label, left=False, dy=0.4):
     ax.axhline(y, color=t["muted"], linewidth=1, linestyle=(0, (4, 3)), zorder=1)
     lo, hi = ax.get_xlim()
-    ax.text(lo if left else hi, y + 0.4, label, color=t["muted"], fontsize=8, ha="left" if left else "right",
+    ax.text(lo if left else hi, y + dy, label, color=t["muted"], fontsize=8, ha="left" if left else "right",
             va="bottom")
 
 
-def progress(t, name, data):
-    fig, ax = plt.subplots(figsize=(9, 4.2))
-    fig.subplots_adjust(left=0.06, right=0.985, top=0.78, bottom=0.06)
-    style(ax, fig, t, "fps (median, in the world)")
-    xs = range(len(data))
-    ys = [m for _, m in data]
-    ax.plot(xs, ys, color=t["s1"], linewidth=2, zorder=2)
-    ax.scatter(xs, ys, s=40, color=t["s1"], edgecolors=t["surface"], linewidths=2, zorder=3)
-    ax.set_xticks([])
-    ax.set_xlim(-0.6, len(data) - 0.4)
-    ax.set_ylim(0, 33)
-    ref(ax, t, 30, "title cap 30")
-    ref(ax, t, 20, "tracker playable bar 20", left=True)
-    for i, (n, m) in enumerate(data):
-        if n in NOTES:
-            below = n in NOTES_BELOW
-            ax.annotate(NOTES[n], (i, m), xytext=(0, -12 if below else 9), textcoords="offset points",
-                        ha="center", va="top" if below else "bottom", fontsize=8, color=t["ink2"])
-    title(fig, t, "Kitty6 frame rate, run by run (26 Nov 2026)",
-          f"{len(data)} scripted runs in order: opening scene, Series S profile, RTX 4070 + 32 GB. "
-          "The dips are experiments that were reverted.")
-    fig.savefig(f"{OUT}/progress-{name}.svg", facecolor=t["surface"])
-    preview(fig, f"progress-{name}")
-    plt.close(fig)
+def minutes(r):
+    return [num(x, "t_s") / 60 for x in r]
 
 
 def one_run(t, name, r):
-    tt = [float(x["t_s"]) for x in r]
-    fps = [float(x["fps"]) for x in r]
-    fig, ax = plt.subplots(figsize=(9, 3.6))
-    fig.subplots_adjust(left=0.06, right=0.985, top=0.74, bottom=0.15)
-    style(ax, fig, t, "fps")
-    ax.plot(tt, fps, color=t["s1"], linewidth=2)
-    ax.set_xlim(0, tt[-1])
-    ax.set_ylim(0, 40)
-    ax.set_xlabel("seconds since launch", color=t["muted"], fontsize=9)
-    ref(ax, t, 30, "title cap 30")
-    title(fig, t, "One run, second by second",
-          "Launch and menus at the 30 cap, loading from about 55 s, then the opening scene from about 145 s (run D2).")
-    fig.savefig(f"{OUT}/run-{name}.svg", facecolor=t["surface"])
-    preview(fig, f"run-{name}")
-    plt.close(fig)
+    """fps and draws over the run, two panels on one time axis (no second y scale)."""
+    tm = minutes(r)
+    fig, (a1, a2) = plt.subplots(2, 1, figsize=(9, 5.2), sharex=True, gridspec_kw=dict(height_ratios=[3, 1.4]))
+    fig.subplots_adjust(left=0.07, right=0.985, top=0.8, bottom=0.1, hspace=0.18)
+    style(a1, fig, t, "fps")
+    style(a2, fig, t, "draws a frame")
+    a1.plot(tm, [num(x, "fps") for x in r], color=t["s1"], linewidth=1.6)
+    a2.plot(tm, [num(x, "draws") for x in r], color=t["other"], linewidth=1.4)
+    a1.set_xlim(0, tm[-1])
+    a1.set_ylim(0, 40)
+    a2.set_ylim(0, None)
+    a2.set_xlabel("minutes since launch", color=t["muted"], fontsize=9)
+    ref(a1, t, 30, "title cap 30")
+    w = [x for x in r if num(x, "draws") >= WORLD_DRAWS]
+    if w:
+        m = st.median(num(x, "fps") for x in w)
+        p = st.median(num(x, "ms_p95") for x in w)
+        sub = (f"In the world ({WORLD_DRAWS:,}+ draws): median {m:.1f} fps, slowest 5% of frames {p:.0f} ms. "
+               f"{SETUP}.")
+    else:
+        sub = SETUP + "."
+    title(fig, t, "Kitty6 on foxhound: one run, second by second", sub)
+    save(fig, t, f"run-{name}")
 
 
 def memory(t, name, r):
-    tt = [float(x["t_s"]) for x in r]
-    ram = [float(x["ws_mb"]) / 1024 for x in r]
-    card = [float(x["vram_used_mb"]) / 1024 for x in r]
-    fig, ax = plt.subplots(figsize=(9, 3.6))
-    fig.subplots_adjust(left=0.06, right=0.9, top=0.7, bottom=0.15)
+    tm = minutes(r)
+    series = [("RAM the layer holds (private)", "private_mb", t["s1"]),
+              ("RAM in use (working set)", "ws_mb", t["s3"]),
+              ("card memory in use", "vram_used_mb", t["s2"])]
+    fig, ax = plt.subplots(figsize=(9, 3.8))
+    fig.subplots_adjust(left=0.07, right=0.89, top=0.7, bottom=0.14)
     style(ax, fig, t, "GB")
-    ax.plot(tt, ram, color=t["s1"], linewidth=2, label="RAM in use (working set)")
-    ax.plot(tt, card, color=t["s2"], linewidth=2, label="card memory in use")
-    ax.set_xlim(0, tt[-1])
+    ends = []
+    for label, key, col in series:
+        ys = [num(x, key) / 1024 for x in r]
+        ax.plot(tm, ys, color=col, linewidth=2, label=label)
+        ends.append((ys[-1], label.split(" (")[0].replace(" in use", ""), col))
+    ax.set_xlim(0, tm[-1])
     ax.set_ylim(0, 34)
-    ax.set_xlabel("seconds since launch", color=t["muted"], fontsize=9)
-    ref(ax, t, 32, "PC RAM 32")
-    ref(ax, t, 12, "card 12")
-    ax.text(tt[-1] * 1.01, ram[-1], f"RAM {ram[-1]:.1f}", color=t["ink2"], fontsize=8, va="center")
-    ax.text(tt[-1] * 1.01, card[-1], f"card {card[-1]:.1f}", color=t["ink2"], fontsize=8, va="center")
+    ax.set_xlabel("minutes since launch", color=t["muted"], fontsize=9)
+    ref(ax, t, 32, "PC RAM 32", left=True)
+    ref(ax, t, 12, "card 12", left=True)
+    # End labels, nudged apart.
+    placed = []
+    for v, label, col in sorted(ends):
+        y = v
+        while any(abs(y - p) < 1.4 for p in placed):
+            y += 0.4
+        placed.append(y)
+        ax.text(tm[-1] * 1.01, y, f"{v:.1f}", color=t["ink2"], fontsize=8, va="center")
+    leg = ax.legend(loc="lower left", bbox_to_anchor=(0, 1.0), ncol=3, frameon=False, fontsize=8)
+    for tx in leg.get_texts():
+        tx.set_color(t["ink2"])
+    avail = [num(x, "avail_ram_mb") / 1024 for x in r if num(x, "draws") >= WORLD_DRAWS and num(x, "avail_ram_mb") > 0]
+    low = (f" Free RAM in the world: {st.median(avail):.1f} GB typical, {min(avail) * 1024:.0f} MB at the lowest."
+           if avail else "")
+    title(fig, t, "Memory in the same run", "RAM, not the card, is what this PC runs short of." + low)
+    save(fig, t, f"memory-{name}")
+
+
+def binned(names, step=500):
+    """Median fps per 500-draw band over the given runs' seconds."""
+    bands = {}
+    for n in names:
+        for x in rows(n):
+            d = num(x, "draws")
+            if d >= 1000:
+                bands.setdefault(int(d // step) * step + step // 2, []).append(num(x, "fps"))
+    pts = sorted((b, st.median(v), len(v)) for b, v in bands.items() if len(v) >= 10)
+    return pts
+
+
+def draws_chart(t, name):
+    fig, ax = plt.subplots(figsize=(9, 4.2))
+    fig.subplots_adjust(left=0.07, right=0.985, top=0.74, bottom=0.13)
+    style(ax, fig, t, "fps (median of the seconds in each band)")
+    for label, names, col in (("Kitty6 on foxhound", [n for n in FOX if rows(n)], t["s1"]),
+                              ("old Kitty6 (VIctory-7900XTX base)", OLD, t["other"])):
+        pts = binned(names)
+        if not pts:
+            continue
+        xs = [p[0] for p in pts]
+        ys = [p[1] for p in pts]
+        # A line only between neighbouring bands: no line across bands without data.
+        run = [0]
+        for i in range(1, len(xs) + 1):
+            if i == len(xs) or xs[i] - xs[i - 1] > 500:
+                seg = range(run[0], i)
+                ax.plot([xs[j] for j in seg], [ys[j] for j in seg], color=col, linewidth=2, zorder=2,
+                        label=label if run[0] == 0 else None)
+                run = [i]
+        ax.scatter(xs, ys, s=36, color=col, edgecolors=t["surface"], linewidths=2, zorder=3)
+    ax.set_ylim(0, 33)
+    ax.set_xlim(900, None)
+    ax.set_xlabel("draws a frame (bands of 500)", color=t["muted"], fontsize=9)
+    ax.xaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:,.0f}"))
+    ref(ax, t, 30, "title cap 30")
     leg = ax.legend(loc="lower left", bbox_to_anchor=(0, 1.0), ncol=2, frameon=False, fontsize=8)
     for tx in leg.get_texts():
         tx.set_color(t["ink2"])
-    title(fig, t, "Memory in the same run",
-          "Memory bounds this PC: buffer copies on the card took it from about 4 fps to 20.")
-    fig.savefig(f"{OUT}/memory-{name}.svg", facecolor=t["surface"])
-    preview(fig, f"memory-{name}")
-    plt.close(fig)
-
-
-def tracker(t, name):
-    data = sorted(TRACKER, key=lambda p: p[1])
-    fig, ax = plt.subplots(figsize=(9, 3.9))
-    fig.subplots_adjust(left=0.17, right=0.95, top=0.76, bottom=0.06)
-    style(ax, fig, t)
-    ax.grid(axis="y", visible=False)
-    ax.grid(axis="x", color=t["grid"], linewidth=0.8)
-    ax.spines["bottom"].set_visible(False)
-    ax.spines["left"].set_visible(True)
-    ax.spines["left"].set_color(t["axis"])
-    names = [n for n, _ in data]
-    vals = [v for _, v in data]
-    cols = [t["s1"] if n == "Kitty6" else t["other"] for n in names]
-    ax.barh(names, vals, color=cols, height=0.62, edgecolor=t["surface"], linewidth=2)
-    for i, v in enumerate(vals):
-        ax.text(v + 0.3, i, f"{v:g}", va="center", color=t["ink2"], fontsize=8)
-    for lbl in ax.get_yticklabels():
-        lbl.set_color(t["ink"] if lbl.get_text() == "Kitty6" else t["ink2"])
-    ax.set_xlim(0, 32)
-    title(fig, t, "Reported frame rates (26 Nov 2026)",
-          "Each project's own figure as the GTA VI PC Race tracker lists it: different PCs, scenes and "
-          "methods. Kitty6's is from scripted runs.")
-    fig.savefig(f"{OUT}/tracker-{name}.svg", facecolor=t["surface"])
-    preview(fig, f"tracker-{name}")
-    plt.close(fig)
+    title(fig, t, "Frame rate against scene load",
+          "Busier scenes draw more: each point is the median fps of every logged second in that band.")
+    save(fig, t, f"draws-{name}")
 
 
 def main():
     os.makedirs(OUT, exist_ok=True)
-    data = runs()
-    for n, m in data:
-        print(f"{n:14s} {m:5.1f}")
     r = rows(RUN)
+    if not r:
+        sys.exit(f"no probe {RUN}.csv in {PROBES}")
     for name, t in THEMES.items():
-        progress(t, name, data)
         one_run(t, name, r)
         memory(t, name, r)
-        tracker(t, name)
-    print("charts in", OUT)
+        draws_chart(t, name)
+    print("charts in", OUT, "from", RUN)
 
 
 if __name__ == "__main__":

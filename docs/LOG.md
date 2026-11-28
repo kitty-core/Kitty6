@@ -4,6 +4,23 @@ Newest first. Measured on one PC: RTX 4070 12 GB, 32 GB RAM, Windows 11; diagnos
 DLSS unless said otherwise. "In world" in the tables below means 2,500 draws or more a frame, as the logged F3
 panel counts them. The log of the earlier, VIctory-7900XTX-based Kitty6 is on the `legacy-dev` branch.
 
+## 2026-11-28: paired water shaders in game, a 4-minute prepare
+
+- **Checked in game**: `926c46bab3b86bd6` and `a10179ab7eda0dc3` translate and build host pipelines; `926c46` is
+  bound from frame 4,667. Frames saved on the first boat ride (wake, sun glint, far islands) show no faults.
+  `6b82bc7d22016cb5` is still refused, as expected (see below).
+- **Prepare after the build took 249 s** (3,412 pipelines), not the 20 minutes of before.
+- That run's frame rate (21.3 fps at 4,038 draws) is not a measurement: a build ran beside it.
+- **16 picture fixes ported from trustno1-coder/VIctory-NVIDIA** (each commit names its PR and author):
+  #1197, #1264, #1183, #703, #938, #686, #656, #892, #902, #903, #932, #428 (reflections and the NaN scrub
+  only), #534, #222, #865, #243, plus fxceless's refused-on-panic pipeline build. Two did not apply: foxhound
+  has neither the volatile load nor the pooled upload chunk's card address they fix. #1197 makes every
+  whole-cell window 2 MiB longer (`VICTORY_WINDOW_REACH_KB=0` turns it off): watched for RAM. #534 clamps
+  pixel colour to +-65,024 (`VICTORY_HDR_CLAMP`). Tests: victory-gpu 477 pass (the 2 that fail on plain
+  foxhound still do), victory-shader 302 pass. In-game check below when it is done.
+- `tools/charts/charts.py` redone for this base: one run second by second (fps over draws), memory, and fps by
+  scene load against the old tree.
+
 ## 2026-11-27 (evening): paired wave64 form, prepare only when the translator changes
 
 - **Vice-Tay's paired wave64 form ported** (TaynanGT/Vice-Tay PR #208, by way of the old Kitty6 tree), on by
