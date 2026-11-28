@@ -8,27 +8,47 @@ unchanged in substance: everything it says holds here, plus what this section ad
 
 Tuned for one PC: RTX 4070 (12 GB), 32 GB of RAM, Windows 11. Nothing from the game is in this repository.
 
-### Where it stands (27 November 2026)
+### Where it stands (28 November 2026)
 
-Measured on that PC, diagnostics build, Series S profile, no DLSS (`scripts\kitty6.ps1` defaults), from the
-logged F3 panel. Runs of 5 to 10 minutes; not long played sessions.
+Measured on that PC, diagnostics build, Series S profile, no DLSS, from the run probe (one row a second) and the
+logged F3 panel. The charts are one 10-minute run from launch through the opening cutscenes, the first boat ride
+and on into the open world (`tools/charts/charts.py` draws them from any run's probe).
 
-| What | Frame rate |
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/charts/run-dark.svg">
+  <img alt="Frame rate and draws a frame, second by second, over one 10-minute run" src="docs/charts/run-light.svg">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/charts/draws-dark.svg">
+  <img alt="Median frame rate by draws a frame: Kitty6 on foxhound against the old Kitty6" src="docs/charts/draws-light.svg">
+</picture>
+
+| Scene load (draws a frame) | Frame rate (median) |
 |---|---|
-| Opening cutscenes, 3,400 to 4,000 draws | 22 to 27 fps (24.5 median over 9 minutes) |
-| First boat ride and lighter scenes, under 2,500 draws | 28 to 30 fps (the title's 30 fps cap) |
-| Open world, heaviest stretch, about 7,200 draws (plain foxhound, played) | 12 to 18 fps |
-| Same build, open-world stretch overall (plain foxhound, played) | 20 fps average |
+| under 2,500: menus, the first boat ride, lighter scenes | 26 to 30 fps (the title's 30 fps cap) |
+| 2,500 to 4,500: opening cutscenes, nearer the coast | 23 to 25 fps |
+| 4,500 to 6,000 | 21 to 22 fps |
+| 6,000 to 8,000: the busiest open world reached | 16 to 19 fps |
 
-Captured frames of the opening cutscenes and the first boat ride show no picture faults (faces without shadow
-tiles, water, sky, distant bridge and HUD as they should be). See [docs/LOG.md](docs/LOG.md) for every run.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/charts/memory-dark.svg">
+  <img alt="RAM and card memory over the same run" src="docs/charts/memory-light.svg">
+</picture>
+
+RAM is what this PC runs short of: the layer holds about 24 GB, and in the world 2.7 GB of the 32 are typically
+free. Captured frames of the opening cutscenes and the first boat ride show no picture faults. See
+[docs/LOG.md](docs/LOG.md) for every run.
 
 ### What Kitty6 adds to foxhound
 
 - **`scripts\kitty6.ps1`**: foxhound's launcher with Kitty6's measuring on: the run probe (one CSV row a second,
   `victory probe-report a.csv b.csv` compares two), foxhound's F3 panel shown and logged (`K6_PANEL_LOG`), renderer
   mods, and `-Prof <s>` to sample every thread's stack (`tools\kitty6-prof`). It finds the title's executable in
-  the folder above the repository. Defaults: diagnostics build, Series S, no DLSS.
+  the folder above the repository. Defaults: diagnostics build, Series S, no DLSS, **no frame rate limit**
+  (`VICTORY_FRAME_INTERVAL_MS=0`: the title's 30 fps setting patched to "no limit"; `-Cap` keeps 30, `-Fps <n>`
+  asks n). `-Dlss quality -FrameGen` adds DLSS and DLSS Frame Generation (2x, RTX 40 or later) once NVIDIA's
+  Streamline SDK is in `C:\dev\sdk\streamline-sdk-v2.14.16` (or `VICTORY_STREAMLINE_DIR`).
 - **No 20-minute prepare after every build.** The translator's fingerprint now covers only the lock entries the
   translator is built from (before, any new dependency anywhere made every translation stale), the launcher
   prepares only when that fingerprint changes, and it then compiles the pipelines runs drew with (about 3,600)
@@ -37,7 +57,12 @@ tiles, water, sky, distant bridge and HUD as they should be). See [docs/LOG.md](
 - **Vice-Tay's paired wave64 form** (TaynanGT/Vice-Tay PR #208): 30 compute programs written for the console's
   64-lane waves run as pairs of 32-lane waves with float sums in console order, on by default
   (`VICTORY_WAVE_PAIRED_ONLY=none` turns it off). Two programs foxhound dropped now translate: `926c46bab3b86bd6`
-  (water, submerged) and `a10179ab7eda0dc3` (water volume portals). Not yet checked in game.
+  (water, submerged) and `a10179ab7eda0dc3` (water volume portals); checked in game on the first boat ride.
+- **16 picture fixes from [VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA)** (trustno1-coder and
+  its contributors; each commit names the PR and its author): texture tiling (#892, #902, #903, #932), small and
+  reused textures (#1197, #1264, #1183, #686), faces (#703, #938), floor reflections without white grain and a NaN
+  scrub (#428), HDR and compose clamps (#534), shader fixes (#222, #865, #656) and compute dispatch order (#243).
+  #1197 costs about 1.8 GB of RAM (`VICTORY_WINDOW_REACH_KB=0` turns it off).
 - **`K6_MAX_STEP_MS`** (launcher: 125): the title steps at most 1/15 s a frame, so below 15 fps the game ran in slow
   motion; with this it keeps real time down to 8 fps.
 - **RAM switches**, off unless asked: `K6_HARD_WORKING_SET`, `K6_TRIM_DRIVER_CACHE_S=<s>` (drops the NVIDIA shader

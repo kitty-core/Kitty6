@@ -18,6 +18,15 @@ panel counts them. The log of the earlier, VIctory-7900XTX-based Kitty6 is on th
   whole-cell window 2 MiB longer (`VICTORY_WINDOW_REACH_KB=0` turns it off): watched for RAM. #534 clamps
   pixel colour to +-65,024 (`VICTORY_HDR_CLAMP`). Tests: victory-gpu 477 pass (the 2 that fail on plain
   foxhound still do), victory-shader 302 pass. In-game check below when it is done.
+- **The ports in game** (run `fox-t1`, 10 minutes, launch to the open world): frame rate per band of draws as
+  before them (3,000s: 24.1 fps against 24.5; 4,000s: 22.4 against 23.6; 5,000s: 21.7 against 20.6), the busiest
+  open world reached at 6,000 to 8,000 draws 16 to 19 fps; private RAM about 1.8 GB higher (24 GB), #1197's cost.
+  Cutscene and boat-ride frames: no faults. Red specks on some clothing were seen while playing; not in the saved
+  (half-size) frames, nor more red pixels than before the ports: open.
+- `scripts\kitty6.ps1` runs without a frame rate limit by default (`VICTORY_FRAME_INTERVAL_MS=0`; `-Cap`,
+  `-Fps <n>`); those switches no longer force a new prepare. NVIDIA's Streamline SDK 2.14.16 installed for DLSS
+  Frame Generation; the RTX 4070 allows 2x (3x and 4x need RTX 50).
+- README charts from `fox-t1`.
 - `tools/charts/charts.py` redone for this base: one run second by second (fps over draws), memory, and fps by
   scene load against the old tree.
 

@@ -21,12 +21,12 @@ plt.rcParams["font.family"] = ["Segoe UI", "Arial", "DejaVu Sans"]
 
 PROBES = os.path.join(os.environ["LOCALAPPDATA"], "victory", "probes")
 OUT = sys.argv[1] if len(sys.argv) > 1 else "docs/charts"
-RUN = sys.argv[2] if len(sys.argv) > 2 else "fox-paired"
+RUN = sys.argv[2] if len(sys.argv) > 2 else "fox-t1"
 # "In the world": the F3 panel's rule, 2,500 draws or more a frame.
 WORLD_DRAWS = 2500
 # The draws-and-fps chart: the old tree's README reference run against runs on foxhound.
 OLD = ["D2-pr237"]
-FOX = ["fox-k6a", "fox-cap", RUN]
+FOX = ["fox-k6a", "fox-cap", "fox-t1"]
 
 THEMES = {
     "light": dict(surface="#fcfcfb", ink="#0b0b0b", ink2="#52514e", muted="#898781", grid="#e1e0d9",

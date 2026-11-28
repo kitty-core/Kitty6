@@ -151,7 +151,9 @@ pub fn check(path: &str, content: &[u8]) -> Vec<String> {
     let allowed = ALLOWED_NAMES.contains(&name)
         || ext
             .as_deref()
-            .is_some_and(|e| ALLOWED_EXTENSIONS.contains(&e));
+            .is_some_and(|e| ALLOWED_EXTENSIONS.contains(&e))
+        // Kitty6's README charts: text drawn by tools/charts from our own run probes.
+        || (path.starts_with("docs/charts/") && ext.as_deref() == Some("svg"));
     if !allowed {
         problems.push("file type not on the allowlist".to_owned());
     }
@@ -236,6 +238,8 @@ mod tests {
         assert!(check("crates/x/src/lib.rs", b"fn main() {}\n").is_empty());
         assert!(check(".gitignore", b"/target/\n").is_empty());
         assert!(check(".githooks/pre-commit", b"#!/bin/sh\n").is_empty());
+        assert!(check("docs/charts/run-light.svg", b"<svg></svg>\n").is_empty());
+        assert!(!check("assets/run-light.svg", b"<svg></svg>\n").is_empty());
     }
 
     #[test]

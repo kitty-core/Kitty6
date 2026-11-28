@@ -112,7 +112,7 @@ if (-not $NoPrepare) {
         # Shaders: once per build and per set of switches (some change a translation; what is translated
         # already is found again, so a needless pass costs half a minute).
         # Switches that only measure or show (Kitty6's probe, panel and mods, K6_...) change no translation.
-        $measuring = '^(K6_|VICTORY_PROBE|VICTORY_PANEL$|VICTORY_MODS|VICTORY_KEYS$)'
+        $measuring = '^(K6_|VICTORY_PROBE|VICTORY_PANEL$|VICTORY_MODS|VICTORY_KEYS$|VICTORY_FRAME_INTERVAL|VICTORY_TITLE_FPS$|VICTORY_CAPTURE)'
         # Kitty6: keyed by the translator's fingerprint (what `victory warm` prints, in a second), not by the
         # executable's size and time: a build that leaves the translator alone keeps every translation.
         $fp = (& $victory warm --limit 0 2>&1 | Select-String -Pattern 'made before \(([0-9a-f]+)\)' | Select-Object -First 1).Matches.Groups[1].Value

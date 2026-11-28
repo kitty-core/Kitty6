@@ -6,12 +6,15 @@
 #   .\scripts\kitty6.ps1 -SeriesX -Dlss quality           foxhound's own profile (Series X, 1440p, DLSS)
 #   .\scripts\kitty6.ps1 -More @{K6_MAX_STEP_MS='0'}      add or override switches (play-foxhound -More)
 #   .\scripts\kitty6.ps1 -Name step-off                   the probe's file name (default: the time)
+#   .\scripts\kitty6.ps1 -Cap                             keep the title's own 30 fps limit (default: no limit)
 #
 # What it adds to play-foxhound:
 # - the run probe (VICTORY_PROBE): one row a second in %LOCALAPPDATA%\victory\probes\<name>.csv;
 #   compare two with `victory probe-report a.csv b.csv`
 # - foxhound's F3 panel shown and logged once an update (VICTORY_PANEL, K6_PANEL_LOG): read the log, not the screen
 # - Kitty6 renderer mods: every mods\*.k6mod of this repository (VICTORY_MODS) unless -NoMods
+# - no frame rate limit: VICTORY_FRAME_INTERVAL_MS=0 (the title's 30 fps setting patched to "no limit"
+#   and our frame clock with it); -Cap keeps the 30, -Fps <n> asks n
 # - -Prof <s>: tools\kitty6-prof samples every thread's stack <s> seconds after the start, for -ProfSeconds,
 #   into %LOCALAPPDATA%\victory\probes\<name>-prof.txt (build it once: cargo build --release in tools\kitty6-prof)
 #
@@ -31,6 +34,7 @@ param(
     [switch]$PrepareOnly,
     [switch]$NoPrepare,
     [switch]$FullWarm,
+    [switch]$Cap,
     [hashtable]$More = @{}
 )
 $repo = Split-Path $PSScriptRoot -Parent
@@ -48,6 +52,8 @@ if (-not $NoMods) {
     $mods = @(Get-ChildItem -LiteralPath (Join-Path $repo 'mods') -Filter '*.k6mod' -File -ErrorAction SilentlyContinue | ForEach-Object FullName)
     if ($mods.Count) { $k6.VICTORY_MODS = $mods -join ';' }
 }
+if ($Fps -gt 0) { $k6.VICTORY_FRAME_INTERVAL_MS = [string][math]::Round(1000 / $Fps, 3) }
+elseif (-not $Cap) { $k6.VICTORY_FRAME_INTERVAL_MS = '0' }
 foreach ($k in $More.Keys) { $k6[$k] = $More[$k] }
 
 if ($Prof -gt 0 -and -not $PrepareOnly) {
@@ -69,7 +75,6 @@ if ($Prof -gt 0 -and -not $PrepareOnly) {
 $fox = @{ Exe = $Exe; Build = $Build; Dlss = $Dlss; More = $k6 }
 if (-not $SeriesX) { $fox.SeriesS = $true }
 if ($FrameGen) { $fox.FrameGen = $true }
-if ($Fps -gt 0) { $fox.Fps = $Fps }
 if ($PrepareOnly) { $fox.PrepareOnly = $true }
 if ($NoPrepare) { $fox.NoPrepare = $true }
 if ($FullWarm) { $fox.FullWarm = $true }
