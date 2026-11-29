@@ -403,7 +403,6 @@ fn load_host_dlls(base: usize, size: u64, exe: &Path) {
         // SAFETY: as above.
         let rc = unsafe { entry(&info) };
         eprintln!("VIctory: host dll {path}: victory_on_title_mapped returned {rc}");
-        tracing::warn!(path, rc, "host dll loaded (VICTORY_LOAD_DLLS)");
     }
 }
 
