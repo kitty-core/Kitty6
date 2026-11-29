@@ -9765,7 +9765,13 @@ impl Meter {
             self.caption = Some(buffer);
         }
         let Some(caption) = &self.caption else { return };
-        let text = format!(" | VIctory {fps:.0} fps {ms:.1} ms/frame {draws:.0} draws/frame");
+        let text = match crate::streamline::generated_per_frame() {
+            0.0 => format!(" | VIctory {fps:.0} fps {ms:.1} ms/frame {draws:.0} draws/frame"),
+            g => format!(
+                " | VIctory {:.0} fps shown ({fps:.0} rendered, frame generation) {ms:.1} ms/frame {draws:.0} draws/frame",
+                fps * (1.0 + g)
+            ),
+        };
         let mut text: Vec<u16> = caption.iter().copied().chain(text.encode_utf16()).collect();
         text.push(0);
         // Setting the text waits for the window's thread (a title thread,

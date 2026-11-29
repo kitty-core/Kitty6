@@ -289,6 +289,21 @@ static FG_STATUS: AtomicU32 = AtomicU32::new(0);
 /// Presents with frame generation on, and frames it showed, in all.
 static FG_ON_ALL: AtomicU64 = AtomicU64::new(0);
 static FG_SHOWN_ALL: AtomicU64 = AtomicU64::new(0);
+/// Frames DLSS Frame Generation shows for each frame of ours, averaged over
+/// the last presents (`f32` bits): 0 while it is off, 1 at 2x (Kitty6: the
+/// frame rates shown count what reaches the screen).
+static FG_PER_FRAME: AtomicU32 = AtomicU32::new(0);
+
+fn note_generated(n: u32) {
+    let was = f32::from_bits(FG_PER_FRAME.load(Relaxed));
+    FG_PER_FRAME.store((was * 0.9 + n as f32 * 0.1).to_bits(), Relaxed);
+}
+
+/// Frames frame generation adds to each frame of ours, lately (0 without it).
+pub fn generated_per_frame() -> f64 {
+    let r = f64::from(f32::from_bits(FG_PER_FRAME.load(Relaxed)));
+    if r < 0.05 { 0.0 } else { r }
+}
 /// Upscalings noted so far (their ids).
 static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 /// [`check`] presents from its one thread, with nothing else submitting.
@@ -1481,6 +1496,7 @@ pub(crate) fn present_begins(frame: u64, planes: Planes<'_>) -> Option<Presentin
         }
     } else {
         FG_OFF.fetch_add(1, Relaxed);
+        note_generated(0);
     }
     drop(calls);
     mark(abi::PRESENT_START);
@@ -1555,6 +1571,7 @@ pub(crate) fn present_ends(presenting: Option<Presenting>) {
         if code == 0 {
             FG_SHOWN.fetch_add(u64::from(state.num_frames_actually_presented), Relaxed);
             FG_SHOWN_ALL.fetch_add(u64::from(state.num_frames_actually_presented), Relaxed);
+            note_generated(state.num_frames_actually_presented);
             let before = FG_STATUS.swap(state.status, Relaxed);
             if state.status != before {
                 tracing::warn!(
