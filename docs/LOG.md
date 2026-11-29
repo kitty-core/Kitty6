@@ -4,6 +4,23 @@ Newest first. Measured on one PC: RTX 4070 12 GB, 32 GB RAM, Windows 11; diagnos
 DLSS unless said otherwise. "In world" in the tables below means 2,500 draws or more a frame, as the logged F3
 panel counts them. The log of the earlier, VIctory-7900XTX-based Kitty6 is on the `legacy-dev` branch.
 
+## 2026-11-28 (evening): DLSS Frame Generation runs, no frame rate limit
+
+- **Frame generation on this PC** (run `fox-fg`, 18 minutes, played; DLSS Quality, 2x, no limit): DLSS Super
+  Resolution, Frame Generation and Reflex load from Streamline 2.14.16 (driver 610.88, hardware GPU scheduling
+  on); 12,027 presents with frame generation on, 19,911 frames shown by them (1.66 a present: 2 when it runs
+  steadily, 1 after a stall). It is off in menus and loading screens (no upscaling there) and on from the first
+  upscaled frame.
+- Frames rendered with DLSS Quality on: under 2,500 draws 32.8 fps (past the old 30 cap), 2,500 to 4,500 draws
+  21.8, 4,500 to 6,000 draws 18.7, 6,000 and more 17.6; card memory 8.7 to 9.4 of 10.8 GB, private RAM 22 to 25
+  GB. Frame generation doubles what reaches the screen from those.
+- **No frame rate limit** works: the menus ran at over 300 fps.
+- The F3 panel and the window title now show the rate that reaches the screen when frame generation runs
+  ("FPS n SHOWN (m RENDERED)"); before they counted our frames only. Streamline's count of frames shown includes
+  ours, so the shown rate is ours times frames per present.
+- `scriptsecord.ps1`: footage of a run, grabbed and encoded on the card (ffmpeg's ddagrab, NVENC), frame
+  generation's frames included.
+
 ## 2026-11-28: paired water shaders in game, a 4-minute prepare
 
 - **Checked in game**: `926c46bab3b86bd6` and `a10179ab7eda0dc3` translate and build host pipelines; `926c46` is
