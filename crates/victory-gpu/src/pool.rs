@@ -454,13 +454,17 @@ pub(crate) fn log() {
     };
     tracing::info!(
         "texture blocks: {blocks} of {} MB ({}), {} MB held by textures, {} MB free in them and {} MB resting before reuse; {empty} blocks \
-         empty, {thin} under a quarter used; longest free range {} KB a block on average",
+         empty, {thin} under a quarter used; longest free range {} KB a block on average; since the start {} textures put in free \
+         space of card blocks for want of room, {} found none (VICTORY_PC_HOLES={})",
         texture_block() >> 20,
         if pack() { "pieces from the fullest block, VICTORY_POOL_PACK=1" } else { "pieces from the first block with room" },
         HELD.load(Ordering::Relaxed) >> 20,
         free >> 20,
         resting >> 20,
         longest >> 10,
+        HOLES_USED[0].load(Ordering::Relaxed),
+        HOLES_USED[1].load(Ordering::Relaxed),
+        u8::from(holes_first()),
     );
 }
 
@@ -769,6 +773,45 @@ pub(crate) unsafe fn texture(
     unsafe { texture_in(&TEXTURES, heap_props, false, device, desc, state) }
 }
 
+/// Like [`texture`], but only in free space of blocks already made: no
+/// block is made for it, so the card's memory in use does not grow. For a
+/// texture that would go to the PC's memory for want of room
+/// ([`holes_first`]). `None`: no block has a place for it.
+///
+/// # Safety
+/// `desc` is a valid description.
+pub(crate) unsafe fn texture_in_holes(
+    device: &ID3D12Device,
+    desc: *const D3D12_RESOURCE_DESC,
+    state: D3D12_RESOURCE_STATES,
+) -> Option<ID3D12Resource> {
+    let heap_props = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
+    // SAFETY: caller's contract.
+    let made = unsafe { texture_in_with(&TEXTURES, heap_props, false, false, device, desc, state) };
+    HOLES_USED[usize::from(made.is_none())].fetch_add(1, Ordering::Relaxed);
+    made
+}
+
+/// Textures that went into free space of card blocks in place of the PC's
+/// memory, and those that found no place there ([`texture_in_holes`]).
+pub(crate) static HOLES_USED: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+/// Whether a texture the card has no room for tries the free space in card
+/// blocks before the PC's memory (`VICTORY_PC_HOLES=0`: straight to the
+/// PC's memory, as before).
+///
+/// "No room" is about the card's memory in use, which a texture put in a
+/// block already made does not change. In a 21-minute session (2026-11-30,
+/// RTX 4070 SUPER, budget 10,891 MB, a city drive at the end) the card stood
+/// at 11.0-11.7 GB with 91 texture blocks, of which 4.0-4.2 GB were free and
+/// 1.6-1.8 GB held, while 407,000 textures (43 GB in all) were made in the
+/// PC's memory: the card read them over the bus, its time a frame rose from
+/// 0-2 to 50-75 ms, and the frame rate fell from 27 to 10.
+pub(crate) fn holes_first() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_PC_HOLES").is_none_or(|v| v != "0"))
+}
+
 /// Like [`texture`], but backed by PC system memory (L0) when card VRAM is full.
 ///
 /// # Safety
@@ -800,6 +843,23 @@ unsafe fn texture_in(
     desc: *const D3D12_RESOURCE_DESC,
     state: D3D12_RESOURCE_STATES,
 ) -> Option<ID3D12Resource> {
+    // SAFETY: caller's contract.
+    unsafe { texture_in_with(pool, heap_props, pc, true, device, desc, state) }
+}
+
+/// [`texture_in`]; `grow`: a block may be made when none has a place.
+///
+/// # Safety
+/// `desc` is a valid description.
+unsafe fn texture_in_with(
+    pool: &'static Mutex<Pool<ID3D12Heap>>,
+    heap_props: D3D12_HEAP_PROPERTIES,
+    pc: bool,
+    grow: bool,
+    device: &ID3D12Device,
+    desc: *const D3D12_RESOURCE_DESC,
+    state: D3D12_RESOURCE_STATES,
+) -> Option<ID3D12Resource> {
     if !on() {
         return None;
     }
@@ -822,6 +882,9 @@ unsafe fn texture_in(
     let block_size = if pc { PC_BLOCK } else { texture_block() };
     #[cfg_attr(not(feature = "diagnostics"), allow(unused_variables))]
     let (piece, heap, again) = lock(pool).take_ripe(info.SizeInBytes, info.Alignment.max(1), now(), ripe, || {
+        if !grow {
+            return None;
+        }
         if pc && crate::residency::upload_refused() {
             return None;
         }
@@ -1056,6 +1119,14 @@ mod tests {
         unsafe { host.device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, None, &mut own) }.unwrap();
         let own = own.unwrap();
         assert!(!pooled(&own) && !crate::host::in_card_heap(&own), "an allocation of its own");
+        // A texture for want of room goes into free space of a block made
+        // already (the one `t` lies in has room), never a new block.
+        // SAFETY: a valid description.
+        let blocks = lock(&TEXTURES).blocks();
+        let in_hole = unsafe { texture_in_holes(&host.device, &desc, D3D12_RESOURCE_STATE_COMMON) };
+        assert!(in_hole.as_ref().is_some_and(pooled), "placed in free space of a card block");
+        assert_eq!(lock(&TEXTURES).blocks(), blocks, "no block made for it");
+        drop(in_hole);
         let resting = || lock(&TEXTURES).resting.len();
         let before = resting();
         let other = t.clone();
