@@ -8,6 +8,11 @@ unchanged in substance: everything it says holds here, plus what this section ad
 
 Tuned for one PC: RTX 4070 (12 GB), 32 GB of RAM, Windows 11. Nothing from the game is in this repository.
 
+> **Dev note:** Hi lol so progress might be slow because I may or may not be out of Claude credits for the
+> week... 😇 The main limit on progress right now is Claude usage, not the code.
+>
+> Anywaysss... did you know I have a ko-fi? :3 https://ko-fi.com/kittycore
+
 ### Where it stands (28 November 2026)
 
 - **DLSS Frame Generation runs (2x)** on this RTX 4070 with NVIDIA's Streamline SDK 2.14.16: in an 18-minute played
@@ -134,6 +139,9 @@ d-pad, E d-pad right. Letters are read by position, so the layout works on any k
   nothing measurable. Next: the submitting thread, then RAM (about 1 GB free in heavy scenes).
 - Textures flash on and off where things are see-through (transparent surfaces). Seen in play, not yet
   reproduced in a capture or traced to a pass.
+- Volumetrics (fog, light shafts, clouds) draw too opaque: they should be more see-through.
+- Starting from the launcher spends nearly 10 minutes compiling shaders even when nothing in the build
+  changed: the shader cache is not being reused between runs.
 - Two victory-gpu tests (`indirect::tests::host_list_budget_starts_empty_at_each_submission`,
   `warp_batch_charges_every_execution`) fail, as on foxhound itself.
 
