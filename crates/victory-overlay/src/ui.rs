@@ -573,9 +573,13 @@ impl Overlay {
         let w = (screen.x - 32.0).min(820.0);
         let h = (screen.y - 32.0).min(screen.y * 0.88).min(860.0);
         let outer = Rect::from_center_size(pos2(screen.x / 2.0, screen.y / 2.0), vec2(w, h));
-        p.rect_filled(outer.expand(1.0), CornerRadius::same(14), Color32::from_black_alpha(90));
-        p.rect_filled(outer, CornerRadius::same(12), BG);
-        p.rect_stroke(outer, CornerRadius::same(12), Stroke::new(1.0_f32, LINE), StrokeKind::Inside);
+        // The panel goes on the background layer, always under the window's contents: on the
+        // overlay's own foreground layer egui could paint it over them, dimming everything.
+        let _ = p;
+        let bg = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, Id::new("k6-window-bg")));
+        bg.rect_filled(outer.expand(1.0), CornerRadius::same(14), Color32::from_black_alpha(90));
+        bg.rect_filled(outer, CornerRadius::same(12), BG);
+        bg.rect_stroke(outer, CornerRadius::same(12), Stroke::new(1.0_f32, LINE), StrokeKind::Inside);
         let area = egui::Area::new(Id::new("k6-window")).fixed_pos(outer.min).order(egui::Order::Foreground).interactable(true);
         let mut header_click: Option<Tab> = None;
         let mut cat_click: Option<usize> = None;
