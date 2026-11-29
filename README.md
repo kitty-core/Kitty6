@@ -61,8 +61,8 @@ free. Captured frames of the opening cutscenes and the first boat ride show no p
 Build it once (Rust installed), then run it:
 
 ```powershell
-cd tools\kitty6-launcher; $env:CARGO_TARGET_DIR = '..\..	arget\kitty6-launcher'; cargo build --release; cd ..\..
-.	arget\kitty6-launcherelease\kitty6-launcher.exe
+cd tools\kitty6-launcher; $env:CARGO_TARGET_DIR = '..\..\target\kitty6-launcher'; cargo build --release; cd ..\..
+.\target\kitty6-launcher\release\kitty6-launcher.exe
 ```
 
 - **Setup**: finds the title's executable (the folder above the repository, or one you pick), builds the layer
@@ -119,16 +119,6 @@ d-pad, E d-pad right. Letters are read by position, so the layout works on any k
 - **Renderer mods**: `mods\*.k6mod` rule files of our own, by shader hash: `skip` (joins foxhound's
   `VICTORY_LEAVE_OUT`) or `every <n>` (run one frame in n).
 - **`K6_LOG_FILE=<path>`**: the log to a file instead of the console.
-
-### Launcher
-
-`tools\kitty6-launcher` is a window for all of the above: a first-run checklist (the title's executable, building
-victory.exe, NVIDIA Streamline with a download button, the graphics card, memory, page file and GPU scheduling, the
-shader prepare), the settings, mouse and keyboard bindings, a Play button that runs `scripts\kitty6.ps1` with them,
-and the run's log with the F3 panel's numbers. Build it once with `cargo build --release` inside
-`tools\kitty6-launcher` (set `CARGO_TARGET_DIR=..\..	arget\kitty6-launcher` to keep it beside the other builds),
-then start `kitty6-launcher.exe`. Its settings are saved to `victory-settings.txt` in the repository, the file the
-in-game F1 menu uses too; `kitty6-launcher.exe --selftest` prints the checks and the command Play would run.
 
 ### Known open issues
 
