@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>Kitty6</title>
+  <!--
+    The Kitty6 mark: a 6 drawn as one swoop, a cat's head in its bowl.
+    Built from circles. Bowl: centre (128,160), radius 80 outside and 53 inside, cut on
+    the -38 degree radius. The swoop rises from the bowl's left: its outer edge is a
+    radius-150 circle and its inner edge a radius-168.1 circle, both upright where they
+    leave the bowl, meeting in the point at the top. The head is a 12-point polygon with
+    a clear 8-unit gap to the swoop all round; eyes are slits, the nose a small wedge.
+    Colours: the launcher's accent, its text white and its page colour.
+  -->
+  <path fill="#FF3D6E" d="M191 110.8 A80 80 0 1 1 48 160 A150 150 0 0 1 156.7 15.8 A168.1 168.1 0 0 0 75 160 A53 53 0 1 0 169.8 127.4 Z"/>
+  <path fill="#F4F4F6" d="M96 95 L116 121 L127 124 L138 121 L158 95 L163 139 L170 163 L154 190 L127 199 L100 190 L84 163 L91 139 Z"/>
+  <path fill="#0E0F12" d="M97 157 Q105.5 166.2 118 167 Q109.5 157.8 97 157 Z M157 157 Q144.5 157.8 136 167 Q148.5 166.2 157 157 Z"/>
+  <path fill="#0E0F12" d="M122 178 L132 178 L127 184 Z"/>
+</svg>
