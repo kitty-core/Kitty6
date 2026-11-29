@@ -4,6 +4,16 @@ Newest first. Measured on one PC: RTX 4070 12 GB, 32 GB RAM, Windows 11; diagnos
 DLSS unless said otherwise. "In world" in the tables below means 2,500 draws or more a frame, as the logged F3
 panel counts them. The log of the earlier, VIctory-7900XTX-based Kitty6 is on the `legacy-dev` branch.
 
+## 2026-11-29 (evening): launcher redesign, in-game overlay
+
+- Launcher redesigned (Inter, the Kitty6 mark: a 6 drawn as one swoop with a cat's head in its bowl); fits every
+  page from 960x600 to 1920x1080 at 100 to 150% scaling (checked with its `--screenshot` mode).
+- In-game overlay merged (crates/victory-overlay, egui with a D3D12 painter): F1 settings, F4 trainer;
+  `VICTORY_LOAD_DLLS` loads ScriptHook VI (modpapi/scripthook-vi) for the trainer's natives. A run to frame 8,192
+  with it built in played normally; the window itself is not yet seen in game (saved frames leave it out).
+  `scripts\kitty6.ps1` gives it SAVE AND RESTART (`VICTORY_MENU_PLAY`, `VICTORY_MENU_ARGS`) and loads
+  `shvi\shvi_core.dll` beside the title's folder when present.
+
 ## 2026-11-29: launcher, mouse and keyboard
 
 - The Kitty6 launcher (`tools/kitty6-launcher`, egui): setup checklist, settings, controls, play, logs; shares

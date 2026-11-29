@@ -64,6 +64,18 @@ if (Test-Path -LiteralPath $settingsFile) {
         }
     }
 }
+# The in-game overlay's SAVE AND RESTART starts this script again with the same options; its saves go
+# to the same settings file. ScriptHook VI (modpapi/scripthook-vi, the trainer's natives) loads when
+# shvi_core.dll is in a `shvi` folder beside the title's folder, or wherever VICTORY_LOAD_DLLS names it.
+$k6.VICTORY_MENU_FILE = $settingsFile
+$k6.VICTORY_MENU_PLAY = $PSCommandPath
+$k6.VICTORY_MENU_ARGS = (@(foreach ($p in $PSBoundParameters.GetEnumerator()) {
+    if ($p.Key -in 'More', 'PrepareOnly', 'Prof') { continue }
+    if ($p.Value -is [System.Management.Automation.SwitchParameter]) { if ($p.Value) { "-$($p.Key)" } }
+    else { "-$($p.Key) '$(([string]$p.Value).Replace("'", "''"))'" }
+}) -join ' ')
+$shvi = Join-Path (Split-Path $repo -Parent) 'shvi\shvi_core.dll'
+if (-not $env:VICTORY_LOAD_DLLS -and (Test-Path -LiteralPath $shvi)) { $k6.VICTORY_LOAD_DLLS = $shvi }
 foreach ($k in $More.Keys) { $k6[$k] = $More[$k] }
 
 if ($Prof -gt 0 -and -not $PrepareOnly) {

@@ -20,7 +20,10 @@ Tuned for one PC: RTX 4070 (12 GB), 32 GB of RAM, Windows 11. Nothing from the g
   "Controls" below.
 - **The Kitty6 launcher** (`tools\kitty6-launcher`): setup checklist, settings, controls, play and logs in one
   window. See "Launcher" below.
-- **In progress**: the in-game F1 settings menu, less memory copied to the card each frame (the submitting
+- **In-game overlay** (new, not yet tried in game): F1 settings and F4 trainer in one egui window (keys and items in
+  [docs/overlay.md](docs/overlay.md)); the trainer's player, vehicle, world, teleport and camera items need
+  modpapi's ScriptHook VI (`shvi_core.dll` in a `shvi` folder beside the title's folder).
+- **In progress**: less memory copied to the card each frame (the submitting
   thread's main cost), and dynamic scaling by scene load.
 - Footage: `scripts
 ecord.ps1` records a run on the card's encoder, frame generation's frames included.
