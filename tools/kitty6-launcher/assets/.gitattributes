@@ -1,0 +1,3 @@
+# The UI font is binary (xtask/src/policy.rs allows it here only, beside its licence).
+*.ttf binary
+*.otf binary
