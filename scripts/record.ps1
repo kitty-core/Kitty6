@@ -27,7 +27,7 @@ if ($WaitForGame) {
 }
 if ($After -gt 0) { Start-Sleep $After }
 Write-Host "Recording $Seconds s of monitor $Monitor at $Fps fps to $file"
-# The grab stays on the card (d3d11 frames) up to the encoder; constant quality, no audio.
+# Desktop Duplication grab, encoded by the card's NVENC; constant quality, no audio.
 & $ffmpeg -hide_banner -loglevel warning -y `
     -filter_complex "ddagrab=output_idx=$($Monitor):framerate=$($Fps):draw_mouse=0,hwdownload,format=bgra" `
     -t $Seconds -c:v "$($Codec)_nvenc" -preset p5 -rc vbr -cq $Quality -b:v 0 -pix_fmt yuv420p `
