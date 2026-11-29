@@ -1684,6 +1684,67 @@ fn plane_pass() -> Option<&'static PlanePass> {
 
 /// Compiles function `entry` of `source` for `target` with the system's
 /// compiler, as the indirect-argument clamp is (`crate::indirect`).
+/// The composer for two planes in `format`, made on a thread of ours so that
+/// the present thread never waits in the driver for it ([`composer_aside_on`]):
+/// `None` while it is being made (the first plane is shown alone meanwhile),
+/// then what was made, once. Port of VIctory-NVIDIA 5dde8828 (author 101Leafy).
+fn composer_aside(format: DXGI_FORMAT) -> Option<Result<crate::compose::Composer, String>> {
+    type Slot = Option<(i32, Option<Result<crate::compose::Composer, String>>)>;
+    static SLOT: Mutex<Slot> = Mutex::new(None);
+    let make = move || {
+        let made = host()
+            .ok_or_else(|| "no host".to_string())
+            .and_then(|host| crate::compose::Composer::new(host, format).map_err(|e| e.to_string()));
+        let mut slot = SLOT.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((f, kept)) = slot.as_mut()
+            && *f == format.0
+            && kept.is_none()
+        {
+            *kept = Some(made);
+        }
+    };
+    let mut slot = SLOT.lock().unwrap_or_else(|e| e.into_inner());
+    match slot.as_mut() {
+        Some((f, kept)) if *f == format.0 => {
+            let made = kept.take();
+            if made.is_some() {
+                *slot = None;
+            }
+            made
+        }
+        _ => {
+            *slot = Some((format.0, None));
+            drop(slot);
+            let _ = std::thread::Builder::new().name("victory-composer".into()).spawn(make);
+            None
+        }
+    }
+}
+
+/// Whether the two-plane composer is made aside ([`composer_aside`]):
+/// `VICTORY_COMPOSER_ASIDE=1` yes, `=0` no; unset: with frame generation
+/// (`VICTORY_FRAMEGEN=1`), whose present a pipeline made on its thread put at
+/// 14 fps for the rest of the run in VIctory-NVIDIA's measures (and ours: the
+/// launcher logs of 2026-11-29, the present call ~67 ms a frame).
+fn composer_aside_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| match std::env::var("VICTORY_COMPOSER_ASIDE").ok().as_deref().map(str::trim) {
+        Some("1") => true,
+        Some("0") => false,
+        _ => std::env::var("VICTORY_FRAMEGEN").is_ok_and(|v| v.trim() == "1"),
+    })
+}
+
+/// The two-plane composer for `format`: made aside ([`composer_aside_on`],
+/// `None` while it is being made) or here.
+fn composer_for(host: &Host, format: DXGI_FORMAT) -> Option<Result<crate::compose::Composer, String>> {
+    if composer_aside_on() {
+        composer_aside(format)
+    } else {
+        Some(crate::compose::Composer::new(host, format).map_err(|e| e.to_string()))
+    }
+}
+
 pub(crate) fn compile(
     source: &str,
     entry: windows::core::PCSTR,
@@ -10369,8 +10430,36 @@ struct Presenter {
     hwnd: HWND,
     meter: Meter,
     composer: Option<crate::compose::Composer>,
+    /// The swap chain lets a frame be shown at once ([`tearing`]): its flags, kept for
+    /// resizes; and whether presents still ask for it (a refused one turns it off).
+    tearing: bool,
+    presents_tearing: bool,
     #[cfg(feature = "diagnostics")]
     panel: panel::Panel,
+}
+
+/// Whether the swap chain may show a frame at once rather than at the next
+/// refresh (`DXGI_FEATURE_PRESENT_ALLOW_TEARING`; `VICTORY_TEARING=0`: not). Without it
+/// a focused window's present (independent flip) waits for the refresh. Port of
+/// VIctory-NVIDIA 8fc22547 (author trustno1-coder): about 2 fps more there.
+fn tearing(factory: &IDXGIFactory2) -> bool {
+    if std::env::var("VICTORY_TEARING").is_ok_and(|v| v.trim() == "0") {
+        return false;
+    }
+    let Ok(factory) = factory.cast::<IDXGIFactory5>() else {
+        return false;
+    };
+    let mut allowed = windows::core::BOOL(0);
+    // SAFETY: writes `allowed` of the given size.
+    let asked = unsafe {
+        factory.CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, (&raw mut allowed).cast(), size_of_val(&allowed) as u32)
+    };
+    asked.is_ok() && allowed.as_bool()
+}
+
+/// The swap chain's flags for [`tearing`].
+fn chain_flags(tearing: bool) -> DXGI_SWAP_CHAIN_FLAG {
+    if tearing { DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING } else { DXGI_SWAP_CHAIN_FLAG(0) }
 }
 
 /// The frame rate, shown in the window's caption every second and logged
@@ -10971,7 +11060,12 @@ impl Host {
         let state_u32 = state;
         let p = presenter.as_mut()?;
         if planes.is_some() && p.composer.is_none() {
-            match crate::compose::Composer::new(self, format) {
+            let Some(made) = composer_for(self, format) else {
+                // Being made aside: the first plane alone meanwhile.
+                drop(presenter);
+                return self.present_planes(texture, state_u32, None, frame);
+            };
+            match made {
                 Ok(c) => p.composer = Some(c),
                 Err(e) => {
                     tracing::warn!(error = %e, "two-plane composer not made; showing base plane only");
@@ -10987,7 +11081,7 @@ impl Host {
             // SAFETY: no back buffer is held; every submission was waited for.
             let resized = unsafe {
                 p.swap_chain
-                    .ResizeBuffers(BUFFERS, width, height, format, DXGI_SWAP_CHAIN_FLAG(0))
+                    .ResizeBuffers(BUFFERS, width, height, format, chain_flags(p.tearing))
             };
             match resized {
                 Ok(()) => {
@@ -11011,7 +11105,11 @@ impl Host {
             }
         }
         if planes.is_some() && p.composer.is_none() {
-            match crate::compose::Composer::new(self, format) {
+            let Some(made) = composer_for(self, format) else {
+                drop(presenter);
+                return self.present_planes(texture, state_u32, None, frame);
+            };
+            match made {
                 Ok(c) => p.composer = Some(c),
                 Err(e) => {
                     tracing::warn!(error = %e, "two-plane composer not made after resize; showing base plane only");
@@ -11218,7 +11316,13 @@ impl Host {
                     },
                 );
                 let called = crate::streamline::present_called(&presenting);
-                let _ = p.swap_chain.Present(0, DXGI_PRESENT(0));
+                let shown = p.swap_chain.Present(0, if p.presents_tearing { DXGI_PRESENT_ALLOW_TEARING } else { DXGI_PRESENT(0) });
+                if shown.is_err() && p.presents_tearing {
+                    // Refused (full screen, say): at the next refresh from here on.
+                    tracing::warn!(error = ?shown, "a present shown at once was refused: frames wait for the refresh from here on");
+                    p.presents_tearing = false;
+                    let _ = p.swap_chain.Present(0, DXGI_PRESENT(0));
+                }
                 crate::streamline::present_returned(called);
                 crate::streamline::present_ends(presenting);
             }
@@ -11257,6 +11361,8 @@ impl Host {
         // SAFETY: plain object creation for our window.
         unsafe {
             let factory: IDXGIFactory2 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))?;
+            let tearing = tearing(&factory);
+            tracing::info!(tearing, "swap chain: frames shown as soon as presented (VICTORY_TEARING=0: at the next refresh)");
             let desc = DXGI_SWAP_CHAIN_DESC1 {
                 Width: width,
                 Height: height,
@@ -11268,6 +11374,7 @@ impl Host {
                 BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
                 BufferCount: BUFFERS,
                 SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
+                Flags: chain_flags(tearing).0 as u32,
                 ..Default::default()
             };
             // With frame generation, through Streamline's factory proxy and
@@ -11312,6 +11419,8 @@ impl Host {
                 hwnd,
                 meter: Meter::new(),
                 composer: None,
+                tearing,
+                presents_tearing: tearing,
                 #[cfg(feature = "diagnostics")]
                 panel: {
                     panel::register_overlay_hooks();
