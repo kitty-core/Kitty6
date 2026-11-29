@@ -331,6 +331,9 @@ pub fn run(
     victory_hle::runtime::set_title_dll_loader(Box::new(move |file| {
         late.load(file, show).map_err(|e| format!("{e:#}"))
     }));
+    // Host DLLs (`VICTORY_LOAD_DLLS`) are told about the mapped title before
+    // any title code runs.
+    load_host_dlls(image.base(), u64::from(image.info().size_of_image), exe);
     // SAFETY: imports are bound; from here on we run title code.
     let main = unsafe { Arc::new(image).spawn_main(dlls)? };
     let code = main
@@ -338,6 +341,76 @@ pub fn run(
         .map_err(|_| anyhow::anyhow!("title main thread panicked"))??;
     println!("title exited with {code}");
     Ok(())
+}
+
+/// `VICTORY_LOAD_DLLS=<path>;<path>`: loads each host DLL (one of ours, not
+/// the title's: ScriptHook VI's `shvi_core.dll`, say) and calls its
+/// `victory_on_title_mapped(&TitleInfo)` export, if it has one, once the title
+/// is mapped and before its code runs. A DLL that does not load, has no such
+/// export or returns nonzero is said so and the title runs on. Unset: nothing
+/// is loaded.
+///
+/// Ported from ScriptHook VI's host patch for VIctory
+/// (`hosts/victory/load_host_dlls.patch`, github.com/modpapi/scripthook-vi
+/// commit 880f391, by modpapi), same switch, export and structure.
+#[cfg(windows)]
+fn load_host_dlls(base: usize, size: u64, exe: &Path) {
+    use std::os::windows::ffi::OsStrExt;
+
+    /// What the export is handed (version 1).
+    #[repr(C)]
+    struct TitleInfo {
+        struct_size: u32,
+        version: u32,
+        image_base: *mut core::ffi::c_void,
+        image_size: u64,
+        exe_path: *const u16,
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn LoadLibraryW(name: *const u16) -> *mut core::ffi::c_void;
+        fn GetProcAddress(module: *mut core::ffi::c_void, name: *const u8) -> *mut core::ffi::c_void;
+    }
+    let Ok(list) = std::env::var("VICTORY_LOAD_DLLS") else {
+        return;
+    };
+    let wide = |s: &std::ffi::OsStr| -> Vec<u16> { s.encode_wide().chain(Some(0)).collect() };
+    // Kept for the whole run: the DLL may hold on to the path.
+    let exe_w: &'static [u16] = Vec::leak(wide(exe.as_os_str()));
+    for path in host_dll_paths(&list) {
+        let path_w = wide(std::ffi::OsStr::new(path));
+        // SAFETY: a NUL-terminated path; the module stays loaded for the run.
+        let module = unsafe { LoadLibraryW(path_w.as_ptr()) };
+        if module.is_null() {
+            eprintln!("VIctory: host dll {path}: not loaded ({})", std::io::Error::last_os_error());
+            continue;
+        }
+        // SAFETY: a NUL-terminated name and a loaded module.
+        let entry = unsafe { GetProcAddress(module, c"victory_on_title_mapped".as_ptr().cast()) };
+        if entry.is_null() {
+            eprintln!("VIctory: host dll {path}: loaded, no victory_on_title_mapped export");
+            continue;
+        }
+        let info = TitleInfo {
+            struct_size: size_of::<TitleInfo>() as u32,
+            version: 1,
+            image_base: base as *mut _,
+            image_size: size,
+            exe_path: exe_w.as_ptr(),
+        };
+        // SAFETY: the export's documented signature; `info` outlives the call.
+        let entry: unsafe extern "C" fn(*const TitleInfo) -> i32 = unsafe { std::mem::transmute(entry) };
+        // SAFETY: as above.
+        let rc = unsafe { entry(&info) };
+        eprintln!("VIctory: host dll {path}: victory_on_title_mapped returned {rc}");
+        tracing::warn!(path, rc, "host dll loaded (VICTORY_LOAD_DLLS)");
+    }
+}
+
+/// `VICTORY_LOAD_DLLS`' paths: `;`-separated, blanks left out.
+#[cfg(windows)]
+fn host_dll_paths(list: &str) -> impl Iterator<Item = &str> {
+    list.split(';').map(str::trim).filter(|p| !p.is_empty())
 }
 
 /// The debugging aids (README): scheduled stack dumps, watched values and
@@ -715,4 +788,16 @@ mod cpu_check_tests {
 #[cfg(not(windows))]
 pub fn run(_: &Path, _: Unimplemented, _: bool, _: bool, _: Console) -> Result<()> {
     anyhow::bail!("running titles requires Windows")
+}
+
+#[cfg(all(test, windows))]
+mod host_dll_tests {
+    use super::host_dll_paths;
+
+    #[test]
+    fn host_dll_paths_split_on_semicolons() {
+        let paths: Vec<&str> = host_dll_paths(r" a.dll ;; C:/x y/b.dll ; ").collect();
+        assert_eq!(paths, ["a.dll", r"C:/x y/b.dll"]);
+        assert_eq!(host_dll_paths("").count(), 0);
+    }
 }
