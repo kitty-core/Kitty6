@@ -475,6 +475,22 @@ impl Prefs {
     }
 }
 
+/// The launcher window's place and size between runs, in the launcher's own file
+/// (`WINDOW=x y width height`, in points).
+pub const WINDOW: &str = "WINDOW";
+
+pub fn window_of(f: &SettingsFile) -> Option<[f32; 4]> {
+    let v: Vec<f32> = f.get(WINDOW)?.split_whitespace().filter_map(|n| n.parse().ok()).collect();
+    match v[..] {
+        [x, y, w, h] if w >= 100.0 && h >= 100.0 && x.is_finite() && y.is_finite() && w < 20000.0 && h < 20000.0 => Some([x, y, w, h]),
+        _ => None,
+    }
+}
+
+pub fn set_window(f: &mut SettingsFile, r: [f32; 4]) {
+    f.set(WINDOW, &format!("{} {} {} {}", r[0].round(), r[1].round(), r[2].round(), r[3].round()));
+}
+
 /// Values for a `BTreeMap` of switches, for printing.
 pub fn describe(map: &BTreeMap<String, String>) -> String {
     map.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" ")
@@ -596,5 +612,23 @@ mod tests {
         p.apply(&mut f);
         assert_eq!(Prefs::from_file(&SettingsFile::parse(&f.render())), p);
         assert_eq!(Prefs::from_file(&SettingsFile::default()), Prefs::default());
+    }
+
+    #[test]
+    fn window_place_round_trip() {
+        let mut f = SettingsFile::default();
+        assert_eq!(window_of(&f), None);
+        set_window(&mut f, [-1200.4, 80.0, 1180.0, 700.6]);
+        let again = SettingsFile::parse(&f.render());
+        assert_eq!(window_of(&again), Some([-1200.0, 80.0, 1180.0, 701.0]));
+        // Prefs leave it alone, and it leaves them alone.
+        let p = Prefs { setup_done: true, ..Prefs::default() };
+        let mut g = again.clone();
+        p.apply(&mut g);
+        assert_eq!(window_of(&g), Some([-1200.0, 80.0, 1180.0, 701.0]));
+        assert_eq!(Prefs::from_file(&g), p);
+        for bad in ["", "1 2 3", "0 0 50 50", "a b c d", "0 0 NaN 600"] {
+            assert_eq!(window_of(&SettingsFile::parse(&format!("WINDOW={bad}\n"))), None, "{bad}");
+        }
     }
 }
