@@ -74,6 +74,12 @@ pub fn run(root: &Path, staged: bool) -> Result<()> {
         for problem in check(path, &content) {
             violations.push(format!("{path}: {problem}"));
         }
+        if let Some(licence) = font_licence(path)
+            && !files.contains(&licence)
+            && !root.join(&licence).is_file()
+        {
+            violations.push(format!("{path}: a font without its licence ({licence})"));
+        }
     }
     if violations.is_empty() {
         println!("asset policy: {} files ok", files.len());
@@ -143,19 +149,58 @@ fn list_files(root: &Path, staged: bool) -> Result<Vec<String>> {
         .collect())
 }
 
+/// The launcher's own art and its UI font, and nowhere else.
+const LAUNCHER_ASSETS: &str = "tools/kitty6-launcher/assets/";
+
+/// A font file the launcher bundles: TrueType or OpenType outlines by their
+/// signature. Its licence must be beside it (`font_licence`, checked in `run`).
+fn is_font(content: &[u8]) -> bool {
+    content.starts_with(&[0, 1, 0, 0]) || content.starts_with(b"OTTO")
+}
+
+/// The licence file a bundled font needs next to it: `Inter-SemiBold.ttf`
+/// needs `Inter-OFL.txt`. `None`: not a bundled font.
+fn font_licence(path: &str) -> Option<String> {
+    let name = path.strip_prefix(LAUNCHER_ASSETS)?;
+    let (stem, ext) = name.rsplit_once('.')?;
+    if name.contains('/') || !matches!(ext.to_ascii_lowercase().as_str(), "ttf" | "otf") {
+        return None;
+    }
+    let family = stem.split('-').next().unwrap_or(stem);
+    Some(format!("{LAUNCHER_ASSETS}{family}-OFL.txt"))
+}
+
 /// All problems with one file. Pure, for testing.
 pub fn check(path: &str, content: &[u8]) -> Vec<String> {
     let mut problems = Vec::new();
     let name = path.rsplit('/').next().unwrap_or(path);
     let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
+    let launcher_asset = path.starts_with(LAUNCHER_ASSETS) && !path[LAUNCHER_ASSETS.len()..].contains('/');
+    // An open-licence UI font for the launcher (binary, so the text checks below do not apply).
+    let font = launcher_asset && matches!(ext.as_deref(), Some("ttf" | "otf"));
     let allowed = ALLOWED_NAMES.contains(&name)
         || ext
             .as_deref()
             .is_some_and(|e| ALLOWED_EXTENSIONS.contains(&e))
         // Kitty6's README charts: text drawn by tools/charts from our own run probes.
-        || (path.starts_with("docs/charts/") && ext.as_deref() == Some("svg"));
+        || (path.starts_with("docs/charts/") && ext.as_deref() == Some("svg"))
+        // The launcher's mark, written by hand.
+        || (launcher_asset && ext.as_deref() == Some("svg"))
+        || font;
     if !allowed {
         problems.push("file type not on the allowlist".to_owned());
+    }
+    if font {
+        if content.len() > MAX_FILE_SIZE {
+            problems.push(format!(
+                "{} bytes exceeds the {MAX_FILE_SIZE}-byte limit",
+                content.len()
+            ));
+        }
+        if !is_font(content) {
+            problems.push("not a TrueType or OpenType font".to_owned());
+        }
+        return problems;
     }
     if content.len() > MAX_FILE_SIZE {
         problems.push(format!(
@@ -240,6 +285,32 @@ mod tests {
         assert!(check(".githooks/pre-commit", b"#!/bin/sh\n").is_empty());
         assert!(check("docs/charts/run-light.svg", b"<svg></svg>\n").is_empty());
         assert!(!check("assets/run-light.svg", b"<svg></svg>\n").is_empty());
+        assert!(check("tools/kitty6-launcher/assets/kitty6-mark.svg", b"<svg></svg>\n").is_empty());
+        assert!(!check("tools/kitty6-launcher/assets/sub/x.svg", b"<svg></svg>\n").is_empty());
+    }
+
+    /// The launcher's UI font: a real TrueType/OpenType file, in its assets folder only,
+    /// not too big, and with its licence beside it.
+    #[test]
+    fn launcher_fonts_only_in_its_assets() {
+        let ttf = [&[0u8, 1, 0, 0, 0, 0x10, 0, 0x80][..], &[0u8; 64]].concat();
+        let otf = [&b"OTTO\0\x0b\0\x80"[..], &[0u8; 64]].concat();
+        assert!(check("tools/kitty6-launcher/assets/Inter-Regular.ttf", &ttf).is_empty());
+        assert!(check("tools/kitty6-launcher/assets/Inter-Regular.otf", &otf).is_empty());
+        assert!(!check("assets/Inter-Regular.ttf", &ttf).is_empty(), "outside the launcher's assets");
+        assert!(!check("tools/kitty6-launcher/src/Inter-Regular.ttf", &ttf).is_empty());
+        assert!(!check("tools/kitty6-launcher/assets/fonts/Inter-Regular.ttf", &ttf).is_empty());
+        assert!(
+            !check("tools/kitty6-launcher/assets/tex.ttf", b"DDS \x7c\0\0\0").is_empty(),
+            "not a font by its signature"
+        );
+        let big = [&ttf[..], &vec![0u8; 700 * 1024]].concat();
+        assert!(!check("tools/kitty6-launcher/assets/Big-Regular.ttf", &big).is_empty(), "too big");
+        assert_eq!(
+            super::font_licence("tools/kitty6-launcher/assets/Inter-SemiBold.ttf").as_deref(),
+            Some("tools/kitty6-launcher/assets/Inter-OFL.txt")
+        );
+        assert_eq!(super::font_licence("tools/kitty6-launcher/assets/kitty6-mark.svg"), None);
     }
 
     #[test]
