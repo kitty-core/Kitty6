@@ -22,8 +22,8 @@ Tuned for one PC: RTX 4070 (12 GB), 32 GB of RAM, Windows 11. Nothing from the g
   window. See "Launcher" below.
 - **In-game overlay** (new, not yet tried in game): F1 settings and F4 trainer in one egui window (keys and items in
   [docs/overlay.md](docs/overlay.md)); the trainer's player, vehicle, world, teleport and camera items need
-  modpapi's ScriptHook VI: `.scriptsget-scripthook.ps1` builds it and puts `shvi_core.dll` in a `shvi` folder
-  beside the title's folder, where it loads from (Kitty6 does not ship it: no licence, no releases).
+  modpapi's ScriptHook VI: `.\scripts\get-scripthook.ps1` builds it and puts `shvi\` (core, plugins, natives) in a
+  folder beside the repo's, where kitty6.ps1 loads it from; its own trainer also opens on F4 (Kitty6 does not ship it: no licence, no releases).
 - **In progress**: less memory copied to the card each frame (the submitting
   thread's main cost), and dynamic scaling by scene load.
 - Footage: `scripts
