@@ -54,6 +54,16 @@ if (-not $NoMods) {
 }
 if ($Fps -gt 0) { $k6.VICTORY_FRAME_INTERVAL_MS = [string][math]::Round(1000 / $Fps, 3) }
 elseif (-not $Cap) { $k6.VICTORY_FRAME_INTERVAL_MS = '0' }
+# The settings file the launcher and the F1 menu write (docs/settings-file.md): its switches, not its
+# VICTORY_MENU_ choices (those come in as this script's options); -More still wins.
+$settingsFile = if ($More.VICTORY_MENU_FILE) { $More.VICTORY_MENU_FILE } else { Join-Path $repo 'victory-settings.txt' }
+if (Test-Path -LiteralPath $settingsFile) {
+    foreach ($line in Get-Content -LiteralPath $settingsFile) {
+        if ($line -match '^\s*((VICTORY|K6)_[A-Z0-9_]+)\s*=\s*(.*?)\s*$' -and $Matches[1] -notlike 'VICTORY_MENU_*') {
+            if ($Matches[3] -eq '') { $k6.Remove($Matches[1]) } else { $k6[$Matches[1]] = $Matches[3] }
+        }
+    }
+}
 foreach ($k in $More.Keys) { $k6[$k] = $More[$k] }
 
 if ($Prof -gt 0 -and -not $PrepareOnly) {

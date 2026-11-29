@@ -10,6 +10,22 @@ Tuned for one PC: RTX 4070 (12 GB), 32 GB of RAM, Windows 11. Nothing from the g
 
 ### Where it stands (28 November 2026)
 
+- **DLSS Frame Generation runs (2x)** on this RTX 4070 with NVIDIA's Streamline SDK 2.14.16: in an 18-minute played
+  run 12,027 presents had it on, doubling what reaches the screen (about 44 fps shown at 2,500 to 4,500 draws, 35
+  at the heaviest scenes, 65 in light ones). 3x and 4x need an RTX 50 card; Lossless Scaling is the route there.
+- **No frame rate limit** by default (`scripts\kitty6.ps1`; `-Cap` keeps the title's 30). The F3 panel and the
+  window title count frame generation's frames ("FPS n SHOWN (m RENDERED)").
+- **Mouse and keyboard controls** on by default (ported from VIctory-NVIDIA: ItsMK1's MnK patches, superboynick's
+  mouse device and window options): mouse look, WASD, right click aim, left click shoot; pads still work. See
+  "Controls" below.
+- **The Kitty6 launcher** (`tools\kitty6-launcher`): setup checklist, settings, controls, play and logs in one
+  window. See "Launcher" below.
+- **In progress**: the in-game F1 settings menu, less memory copied to the card each frame (the submitting
+  thread's main cost), and dynamic scaling by scene load.
+- Footage: `scripts
+ecord.ps1` records a run on the card's encoder, frame generation's frames included.
+
+
 Measured on that PC, diagnostics build, Series S profile, no DLSS, from the run probe (one row a second) and the
 logged F3 panel. The charts are one 10-minute run from launch through the opening cutscenes, the first boat ride
 and on into the open world (`tools/charts/charts.py` draws them from any run's probe).
@@ -39,6 +55,39 @@ and on into the open world (`tools/charts/charts.py` draws them from any run's p
 RAM is what this PC runs short of: the layer holds about 24 GB, and in the world 2.7 GB of the 32 are typically
 free. Captured frames of the opening cutscenes and the first boat ride show no picture faults. See
 [docs/LOG.md](docs/LOG.md) for every run.
+
+### Launcher
+
+Build it once (Rust installed), then run it:
+
+```powershell
+cd tools\kitty6-launcher; $env:CARGO_TARGET_DIR = '..\..	arget\kitty6-launcher'; cargo build --release; cd ..\..
+.	arget\kitty6-launcherelease\kitty6-launcher.exe
+```
+
+- **Setup**: finds the title's executable (the folder above the repository, or one you pick), builds the layer
+  if needed, downloads NVIDIA's Streamline SDK when you click (263 MB, for DLSS and frame generation), shows the
+  GPU, driver, RAM, GPU scheduling and page file, and runs the shader prepare with its progress.
+- **Settings**: console profile, picture size, DLSS mode, frame generation (2x; 3x and 4x need an RTX 50 card),
+  frame rate limit (none by default), build, renderer mods, the F3 panel, the run probe, RAM switches and extra
+  switches. Saved to `victory-settings.txt` (format: [docs/settings-file.md](docs/settings-file.md)), which
+  `scripts\kitty6.ps1` applies at every start.
+- **Controls**: the mouse and keyboard layout, bindings and sensitivity.
+- **Play**: starts the run, shows what it is doing, stops the run it started; can start Lossless Scaling with it.
+- **Logs**: the newest log, a live readout of the F3 panel (fps, draws, RAM, card memory), and the logs, probes
+  and captures folders.
+
+`kitty6-launcher --selftest` prints its checks and starts nothing.
+
+### Controls
+
+Mouse and keyboard, on by default (`VICTORY_MNK=0` brings back the old keyboard-only stand-in pad): mouse looks,
+W A S D move, left click is RT (shoot), right click LT (aim), Shift or Enter A, R or Backspace B, Space X, F Y,
+Tab LB, Q RB, Ctrl left stick click, middle button or C right stick click, Esc or P Menu, V View, arrows the
+d-pad, E d-pad right. Letters are read by position, so the layout works on any keyboard. Bindings:
+`K6_BIND_<BUTTON>`, `K6_MOUSE_SENSITIVITY` (0.135), `K6_MOUSE_INVERT_Y`, or ItsMK1's `bindings.ini`
+(`VICTORY_MNK_BINDINGS`). Off unless asked: `VICTORY_FULLSCREEN=1` (borderless, picture shape kept),
+`VICTORY_MOUSE_CAPTURE=1`, `VICTORY_IME_ENGLISH=1`.
 
 ### What Kitty6 adds to foxhound
 
@@ -70,6 +119,16 @@ free. Captured frames of the opening cutscenes and the first boat ride show no p
 - **Renderer mods**: `mods\*.k6mod` rule files of our own, by shader hash: `skip` (joins foxhound's
   `VICTORY_LEAVE_OUT`) or `every <n>` (run one frame in n).
 - **`K6_LOG_FILE=<path>`**: the log to a file instead of the console.
+
+### Launcher
+
+`tools\kitty6-launcher` is a window for all of the above: a first-run checklist (the title's executable, building
+victory.exe, NVIDIA Streamline with a download button, the graphics card, memory, page file and GPU scheduling, the
+shader prepare), the settings, mouse and keyboard bindings, a Play button that runs `scripts\kitty6.ps1` with them,
+and the run's log with the F3 panel's numbers. Build it once with `cargo build --release` inside
+`tools\kitty6-launcher` (set `CARGO_TARGET_DIR=..\..	arget\kitty6-launcher` to keep it beside the other builds),
+then start `kitty6-launcher.exe`. Its settings are saved to `victory-settings.txt` in the repository, the file the
+in-game F1 menu uses too; `kitty6-launcher.exe --selftest` prints the checks and the command Play would run.
 
 ### Known open issues
 

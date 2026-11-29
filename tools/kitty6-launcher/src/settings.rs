@@ -325,7 +325,7 @@ impl Default for Choices {
             panel: true,
             trim_cache_s: None,
             hard_working_set: false,
-            mnk: false,
+            mnk: true,
             mouse_capture: false,
         }
     }
@@ -355,7 +355,7 @@ impl Choices {
             panel: on(f.get(PANEL)).unwrap_or(d.panel),
             trim_cache_s: f.get(TRIM_CACHE).and_then(|v| v.parse::<u32>().ok()).filter(|n| *n > 0),
             hard_working_set: f.get(HARD_WS) == Some("1"),
-            mnk: on(f.get(MNK)).unwrap_or(false),
+            mnk: on(f.get(MNK)).unwrap_or(true),
             mouse_capture: on(f.get(MOUSE_CAPTURE)).unwrap_or(false),
         }
     }
@@ -370,7 +370,7 @@ impl Choices {
         f.set(PANEL, if self.panel { "1" } else { "0" });
         f.put(TRIM_CACHE, self.trim_cache_s.map(|s| s.to_string()).as_deref());
         f.put(HARD_WS, self.hard_working_set.then_some("1"));
-        f.put(MNK, self.mnk.then_some("1"));
+        f.put(MNK, (!self.mnk).then_some("0"));
         f.put(MOUSE_CAPTURE, self.mouse_capture.then_some("1"));
     }
 
