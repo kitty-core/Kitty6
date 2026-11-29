@@ -520,6 +520,10 @@ extern "system" fn window_proc(
         };
         return 1;
     }
+    // The overlay (F1, F4; everything while it is open) takes its messages.
+    if victory_gpu::overlay::window_message(hwnd as isize, message, wparam, lparam) {
+        return 0;
+    }
     if message == wm::WM_SETFOCUS {
         english_input();
     }

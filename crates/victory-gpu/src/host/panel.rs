@@ -48,6 +48,14 @@ fn log_lines() -> bool {
 }
 
 /// Whether it is shown now.
+/// Hands the overlay (crates/victory-overlay) its controls for the F3 panel,
+/// the renderer mods and the frame cap.
+pub(super) fn register_overlay_hooks() {
+    victory_overlay::hooks::set_panel((|| shown().load(Ordering::Relaxed), |on| shown().store(on, Ordering::Relaxed)));
+    victory_overlay::hooks::set_mods((crate::kitty6::on, crate::kitty6::toggle));
+    victory_overlay::hooks::set_frame_cap(crate::frame::set_cap);
+}
+
 fn shown() -> &'static AtomicBool {
     static SHOWN: OnceLock<AtomicBool> = OnceLock::new();
     SHOWN.get_or_init(|| AtomicBool::new(asked()))

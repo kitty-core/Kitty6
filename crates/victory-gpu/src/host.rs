@@ -10041,6 +10041,8 @@ impl Host {
             };
             #[cfg(feature = "diagnostics")]
             p.panel.draw(self, copy, &back, (width, height), format);
+            // The overlay: F1 settings, F4 trainer (crates/victory-overlay).
+            let _ = victory_overlay::frame(&self.device, list, &back, (width, height), format, D3D12_RESOURCE_STATE_COPY_DEST);
             #[cfg(not(feature = "diagnostics"))]
             let _ = frame;
             if composed {
@@ -10189,7 +10191,10 @@ impl Host {
                 meter: Meter::new(),
                 composer: None,
                 #[cfg(feature = "diagnostics")]
-                panel: panel::Panel::new(),
+                panel: {
+                    panel::register_overlay_hooks();
+                    panel::Panel::new()
+                },
             })
         }
     }

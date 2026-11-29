@@ -1395,6 +1395,19 @@ mod host {
             "Down" => 0x28,
             "Left" => 0x25,
             "Right" => 0x27,
+            // For driving the overlay in a test run.
+            "Space" => 0x20,
+            "PageUp" => 0x21,
+            "PageDown" => 0x22,
+            "End" => 0x23,
+            "Home" => 0x24,
+            "Insert" => 0x2D,
+            "Delete" => 0x2E,
+            "Shift" => 0x10,
+            "Pause" => 0x13,
+            k if k.len() >= 2 && k.len() <= 3 && k.starts_with('F') && k[1..].parse::<u8>().is_ok_and(|n| (1..=12).contains(&n)) => {
+                0x6F + k[1..].parse::<u8>().unwrap_or(1)
+            }
             k if k.len() == 1 && k.as_bytes()[0].is_ascii_alphanumeric() => k.as_bytes()[0].to_ascii_uppercase(),
             _ => return None,
         })
@@ -1428,6 +1441,14 @@ mod host {
             .map(|&(_, _, vk)| vk)
             .collect();
         for vk in live() {
+            if !down.contains(&vk) {
+                down.push(vk);
+            }
+        }
+        // The overlay sees test keys too (it opens on F1/F4 and is driven by
+        // them), and holds keys of its own (the cutscene skip).
+        victory_gpu::overlay::scripted_keys(&down);
+        for vk in victory_gpu::overlay::keys_to_hold() {
             if !down.contains(&vk) {
                 down.push(vk);
             }
