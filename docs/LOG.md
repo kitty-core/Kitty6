@@ -4,6 +4,26 @@ Newest first. Measured on one PC: RTX 4070 12 GB, 32 GB RAM, Windows 11; diagnos
 DLSS unless said otherwise. "In world" in the tables below means 2,500 draws or more a frame, as the logged F3
 panel counts them. The log of the earlier, VIctory-7900XTX-based Kitty6 is on the `legacy-dev` branch.
 
+## 2026-11-29 (evening): launcher redesign, in-game overlay
+
+- Launcher redesigned (Inter, the Kitty6 mark: a 6 drawn as one swoop with a cat's head in its bowl); fits every
+  page from 960x600 to 1920x1080 at 100 to 150% scaling (checked with its `--screenshot` mode).
+- In-game overlay merged (crates/victory-overlay, egui with a D3D12 painter): F1 settings, F4 trainer;
+  `VICTORY_LOAD_DLLS` loads ScriptHook VI (modpapi/scripthook-vi) for the trainer's natives. A run to frame 8,192
+  with it built in played normally; the window itself is not yet seen in game (saved frames leave it out).
+  `scripts\kitty6.ps1` gives it SAVE AND RESTART (`VICTORY_MENU_PLAY`, `VICTORY_MENU_ARGS`) and loads
+  `shvi\shvi_core.dll` beside the title's folder when present.
+
+## 2026-11-29: launcher, mouse and keyboard
+
+- The Kitty6 launcher (`tools/kitty6-launcher`, egui): setup checklist, settings, controls, play, logs; shares
+  `victory-settings.txt` with the coming F1 menu, which `scripts\kitty6.ps1` now applies at every start.
+  `--selftest` passes on this PC (title, build, Streamline, GPU, RAM found).
+- Mouse and keyboard controls on by default and the window options (fullscreen, mouse capture, English IME),
+  ported from trustno1-coder/VIctory-NVIDIA (ItsMK1, superboynick, wike1701). Not yet tried in game.
+- Stopped early for the usage limit: the F1 menu, the transfer work (delta copies of title memory) and dynamic
+  scaling; their branches are kept.
+
 ## 2026-11-28 (evening): DLSS Frame Generation runs, no frame rate limit
 
 - **Frame generation on this PC** (run `fox-fg`, 18 minutes, played; DLSS Quality, 2x, no limit): DLSS Super
@@ -18,7 +38,8 @@ panel counts them. The log of the earlier, VIctory-7900XTX-based Kitty6 is on th
 - The F3 panel and the window title now show the rate that reaches the screen when frame generation runs
   ("FPS n SHOWN (m RENDERED)"); before they counted our frames only. Streamline's count of frames shown includes
   ours, so the shown rate is ours times frames per present.
-- `scriptsecord.ps1`: footage of a run, grabbed and encoded on the card (ffmpeg's ddagrab, NVENC), frame
+- `scripts
+ecord.ps1`: footage of a run, grabbed and encoded on the card (ffmpeg's ddagrab, NVENC), frame
   generation's frames included.
 
 ## 2026-11-28: paired water shaders in game, a 4-minute prepare

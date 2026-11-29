@@ -14,6 +14,10 @@
 //! once); unset, the title's interval as before. The loader gives the title
 //! the matching frame rate too (`victory_loader::frame_rate`), as the title
 //! would otherwise keep to its 30 with a limiter of its own.
+//!
+//! The dev menu's frame cap ([`set_cap`]) is a longer interval set at run
+//! time, on top of either. It can only slow frames down: the title's own
+//! limiter still keeps it to its rate.
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 use std::sync::Mutex;
@@ -61,6 +65,51 @@ struct Clock {
 }
 
 static CLOCK: Mutex<Option<Clock>> = Mutex::new(None);
+/// The interval the title or `VICTORY_FRAME_INTERVAL_MS` set last, in ns
+/// (0 before the first), for when the cap goes.
+static UNCAPPED_NS: AtomicU64 = AtomicU64::new(0);
+/// The dev menu's cap, in ns (0: none).
+static CAP_NS: AtomicU64 = AtomicU64::new(0);
+
+/// The interval to tick at: the cap if it is longer than `uncapped`.
+fn capped(uncapped: Duration) -> Duration {
+    cap_of(uncapped, CAP_NS.load(Ordering::Relaxed))
+}
+
+/// `uncapped` under a cap of `cap_ns` (0: none). A cap never speeds up,
+/// and "no wait" (0) stays no wait only without a cap.
+fn cap_of(uncapped: Duration, cap_ns: u64) -> Duration {
+    match cap_ns {
+        0 => uncapped,
+        ns => uncapped.max(Duration::from_nanos(ns)),
+    }
+}
+
+/// The dev menu's frame cap: at most one frame per `interval` from now on
+/// (`None`: no cap, the interval set before).
+pub fn set_cap(interval: Option<Duration>) {
+    CAP_NS.store(interval.map_or(0, |d| d.as_nanos().max(1) as u64), Ordering::Relaxed);
+    let uncapped = match UNCAPPED_NS.load(Ordering::Relaxed) {
+        0 => asked().or_else(interval_override).unwrap_or(SIXTIETH),
+        ns => Duration::from_nanos(ns),
+    };
+    restart(capped(uncapped));
+    tracing::warn!(cap = ?interval, interval = ?capped(uncapped), "frame cap (dev menu)");
+}
+
+/// The clock starts again at `interval`, after the last tick handed out.
+fn restart(interval: Duration) {
+    let first = LAST
+        .iter()
+        .map(|t| t.load(Ordering::Relaxed))
+        .max()
+        .unwrap_or(0);
+    *clock() = Some(Clock {
+        start: Instant::now(),
+        interval,
+        first,
+    });
+}
 static FRAME: AtomicU64 = AtomicU64::new(0);
 
 fn clock() -> std::sync::MutexGuard<'static, Option<Clock>> {
@@ -103,18 +152,11 @@ pub(crate) extern "system" fn set_interval(
     // VICTORY_FRAME_INTERVAL_MS (with the title's own rate patched to match)
     // first, then VICTORY_FRAME_INTERVAL_US (our clock alone).
     let interval = asked().or_else(interval_override).unwrap_or(asked_by_title);
+    UNCAPPED_NS.store(interval.as_nanos() as u64, Ordering::Relaxed);
+    let interval = capped(interval);
     tracing::info!(?interval, title = ?asked_by_title, period, flags, "frame interval");
     // A new interval starts from now, after the last tick handed out.
-    let first = LAST
-        .iter()
-        .map(|t| t.load(Ordering::Relaxed))
-        .max()
-        .unwrap_or(0);
-    *clock() = Some(Clock {
-        start: Instant::now(),
-        interval,
-        first,
-    });
+    restart(interval);
     S_OK
 }
 
@@ -155,7 +197,7 @@ fn next_tick(kind: u32) -> (u64, Duration) {
     let mut clock = clock();
     let c = clock.get_or_insert_with(|| Clock {
         start: Instant::now(),
-        interval: asked().or_else(interval_override).unwrap_or(SIXTIETH),
+        interval: capped(asked().or_else(interval_override).unwrap_or(SIXTIETH)),
         first: 0,
     });
     if c.interval.is_zero() {
@@ -337,6 +379,15 @@ pub(crate) extern "system" fn statistics(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cap_only_slows() {
+        let thirtieth = Duration::from_micros(33_333);
+        assert_eq!(cap_of(thirtieth, 0), thirtieth);
+        assert_eq!(cap_of(thirtieth, 100_000_000), Duration::from_millis(100));
+        assert_eq!(cap_of(thirtieth, 16_667_000), thirtieth);
+        assert_eq!(cap_of(Duration::ZERO, 50_000_000), Duration::from_millis(50));
+    }
 
     #[test]
     fn the_switch_reads_milliseconds() {

@@ -1,0 +1,26 @@
+[package]
+name = "kitty6-launcher"
+version = "0.1.0"
+edition = "2024"
+description = "Kitty6's launcher: first-time setup, settings, controls, play and logs"
+license = "GPL-3.0-or-later"
+
+# A tool of its own, outside the game's workspace (and its Cargo.lock).
+[workspace]
+
+[dependencies]
+eframe = { version = "=0.33.3", default-features = false, features = ["default_fonts", "glow"] }
+rfd = { version = "=0.15.4", default-features = false }
+# The Kitty6 mark (assets/kitty6-mark.svg) drawn at any size, the window icon made from it, and
+# --screenshot's PNG files. No text, fonts or raster images in SVGs: the mark is paths only.
+resvg = { version = "=0.50.0", default-features = false }
+tiny-skia = { version = "=0.12.0", default-features = false, features = ["std", "simd", "png-format"] }
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+] }
+
+[profile.release]
+opt-level = 2
+strip = true

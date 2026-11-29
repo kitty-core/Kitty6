@@ -505,6 +505,25 @@ extern "system" fn window_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    // Mouse and keyboard: no pointer over the picture while the mouse turns
+    // the camera; the arrow while the F1 menu is open, for the mouse is free then.
+    if message == wm::WM_SETCURSOR
+        && (lparam as u16) == wm::HTCLIENT as u16
+        && super::gameinput::mnk::enabled()
+        // SAFETY: a plain query.
+        && unsafe { wm::GetForegroundWindow() } == hwnd
+    {
+        let menu = victory_gpu::SETTINGS_MENU_OPEN.load(Ordering::Relaxed);
+        // SAFETY: a system cursor, or none.
+        unsafe {
+            wm::SetCursor(if menu { wm::LoadCursorW(std::ptr::null_mut(), wm::IDC_ARROW) } else { std::ptr::null_mut() })
+        };
+        return 1;
+    }
+    // The overlay (F1, F4; everything while it is open) takes its messages.
+    if victory_gpu::overlay::window_message(hwnd as isize, message, wparam, lparam) {
+        return 0;
+    }
     if message == wm::WM_SETFOCUS {
         english_input();
     }

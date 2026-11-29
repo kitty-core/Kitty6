@@ -1392,6 +1392,8 @@ pub(crate) fn present_begins(frame: u64, planes: Planes<'_>) -> Option<Presentin
         latest
             .as_ref()
             .filter(|n| n.id > PRESENTED_ID.load(Relaxed))
+            // No generated frames while the overlay's window shows: they would smear it.
+            .filter(|_| !victory_overlay::ui_on_screen())
             .map(|n| (n.id, n.depth.clone(), n.motion.clone(), n.camera))
     };
     let viewport = abi::ViewportHandle::new(VIEWPORT_FG);
