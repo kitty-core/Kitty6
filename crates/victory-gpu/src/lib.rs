@@ -19,7 +19,9 @@
 mod ahead;
 #[cfg(windows)]
 pub mod kitty6;
-pub mod keynames;
+pub use victory_overlay::keynames;
+/// The in-game overlay, for the input module (window messages, test keys).
+pub use victory_overlay as overlay;
 mod ambient;
 #[cfg(all(windows, feature = "diagnostics"))]
 mod capture;
@@ -47,12 +49,9 @@ mod book;
 mod heap_marks;
 #[cfg(windows)]
 mod host;
-/// The F1 settings menu is shown (`host/menu.rs`): the title gets no keyboard
-/// and no mouse meanwhile (read by the input module).
-pub static SETTINGS_MENU_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// Counts the F1 menu's changes of the mouse and keyboard bindings
-/// (`K6_BIND_...`, `K6_MOUSE_...`): the input module reads them again when it changes.
-pub static MNK_BINDINGS_CHANGED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// The overlay (F1 settings, F4 trainer) is open: the title gets no input
+/// meanwhile. Its binding changes count in `MNK_BINDINGS_CHANGED`.
+pub use victory_overlay::{MNK_BINDINGS_CHANGED, SETTINGS_MENU_OPEN};
 #[cfg(windows)]
 mod indirect;
 #[cfg(windows)]

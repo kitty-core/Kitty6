@@ -1,6 +1,6 @@
 //! The mouse and keyboard bindings' names, keys and defaults
 //! (docs/settings-file.md): the input module (`victory-hle`'s `mnk`) reads
-//! them, the F1 menu (`host/menu.rs`) lists and writes them. A binding is the
+//! them, the overlay's F1 settings (`settings.rs`) list and write them. A binding is the
 //! switch `K6_BIND_<name>=<keys>`.
 
 /// A binding: its name in `K6_BIND_<name>`, its line in the F1 menu, and its
@@ -42,17 +42,17 @@ pub const BINDS: [Bind; 20] = [
 pub const SENSITIVITY: f32 = 0.135;
 
 /// The virtual key of a key's name; `None`: not a key, or one that is never
-/// the title's (F1 opens the settings menu, F3 the stats panel).
+/// the title's (F1 opens the settings, F3 the stats panel, F4 the trainer).
 pub fn key(name: &str) -> Option<u8> {
     let name = name.trim().to_ascii_uppercase();
     if name.len() == 1 && name.as_bytes()[0].is_ascii_alphanumeric() {
         return Some(name.as_bytes()[0]);
     }
     if let Some(hex) = name.strip_prefix("0X") {
-        return u8::from_str_radix(hex, 16).ok().filter(|v| *v > 0 && *v < 255 && !matches!(v, 0x70 | 0x72));
+        return u8::from_str_radix(hex, 16).ok().filter(|v| *v > 0 && *v < 255 && !matches!(v, 0x70 | 0x72 | 0x73));
     }
     if let Some(n) = name.strip_prefix('F').and_then(|n| n.parse::<u8>().ok()) {
-        return (2..=12).contains(&n).then_some(0x6F + n).filter(|v| *v != 0x72);
+        return (2..=12).contains(&n).then_some(0x6F + n).filter(|v| !matches!(v, 0x72 | 0x73));
     }
     Some(match name.as_str() {
         "MOUSE1" => 0x01,
@@ -150,8 +150,8 @@ mod tests {
         for n in ["W", "mouse1", "Shift", "Esc", "space", "0xA2", "F12", "LCtrl"] {
             assert!(key(n).is_some(), "{n}");
         }
-        // F1 is the menu's and F3 the panel's.
-        for n in ["F1", "F3", "0x70", "0x72", "F13", "", "Mouse9"] {
+        // F1 is the settings', F3 the panel's and F4 the trainer's.
+        for n in ["F1", "F3", "F4", "0x70", "0x72", "0x73", "F13", "", "Mouse9"] {
             assert_eq!(key(n), None, "{n}");
         }
         assert_eq!(keys_of("none"), Ok(Vec::new()));

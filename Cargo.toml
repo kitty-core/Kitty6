@@ -22,6 +22,7 @@ victory-shader = { path = "crates/victory-shader" }
 victory-formats = { path = "crates/victory-formats" }
 victory-pipeline = { path = "crates/victory-pipeline" }
 victory-game = { path = "crates/victory-game" }
+victory-overlay = { path = "crates/victory-overlay" }
 
 # External crates
 anyhow = "1.0.104"
@@ -42,6 +43,9 @@ memchr = "2.8.3"
 # SIMD-accelerated pure-Rust zlib/deflate (Zlib license, runtime AVX2/SSE4.2 dispatch).
 zlib-rs = { version = "0.6.8", default-features = false, features = ["std"] }
 walkdir = "2.5.1"
+# The in-game overlay's widgets and text (crates/victory-overlay; MIT or Apache-2.0, pure Rust; its default
+# fonts ship inside the crate, nothing is committed here).
+egui = { version = "0.33.3", default-features = false, features = ["default_fonts"] }
 tempfile = "3.27.0"
 # Opus decoding for the console's audio decoder (BSD-3-Clause, pure Rust).
 opus-pure = "0.2.4"
