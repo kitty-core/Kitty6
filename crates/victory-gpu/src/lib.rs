@@ -19,6 +19,7 @@
 mod ahead;
 #[cfg(windows)]
 pub mod kitty6;
+pub mod keynames;
 mod ambient;
 #[cfg(all(windows, feature = "diagnostics"))]
 mod capture;
@@ -49,6 +50,9 @@ mod host;
 /// The F1 settings menu is shown (`host/menu.rs`): the title gets no keyboard
 /// and no mouse meanwhile (read by the input module).
 pub static SETTINGS_MENU_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Counts the F1 menu's changes of the mouse and keyboard bindings
+/// (`K6_BIND_...`, `K6_MOUSE_...`): the input module reads them again when it changes.
+pub static MNK_BINDINGS_CHANGED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 #[cfg(windows)]
 mod indirect;
 #[cfg(windows)]

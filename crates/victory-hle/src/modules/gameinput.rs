@@ -1,6 +1,7 @@
 //! `gameinput.dll`: input devices from the host. Gamepads come from XInput
-//! (host slots 0-3); while none is connected, the keyboard drives one
-//! stand-in gamepad (`FALLBACK_BUTTONS`). The keyboard is a device of its own
+//! (host slots 0-3); mouse and keyboard drive one stand-in gamepad ([`mnk`],
+//! or with `VICTORY_MNK=0` the keyboard alone by `FALLBACK_BUTTONS`), which
+//! every host pad drives too (`VICTORY_ONE_PAD`). The keyboard is a device of its own
 //! too. With the mouse capture asked for (`VICTORY_MOUSE_CAPTURE=1`), a
 //! focused window also has a mouse. A poll thread turns host state into
 //! readings (a new one per change) and runs device callbacks on connect and
@@ -53,6 +54,10 @@ const LEFT_SHOULDER: u32 = 0x400;
 const RIGHT_SHOULDER: u32 = 0x800;
 const LEFT_STICK: u32 = 0x1000;
 const RIGHT_STICK: u32 = 0x2000;
+
+// Mouse and keyboard controls (ItsMK1/VIctory-MnK-patches via trustno1-coder/VIctory-NVIDIA).
+#[path = "mnk.rs"]
+pub(super) mod mnk;
 
 /// Devices: host pad slots, the keyboard's stand-in pad, the keyboard, the mouse.
 const PADS: usize = 4;
@@ -146,6 +151,11 @@ trait Source: Send {
     /// The mouse, `None` while there is none (no capture asked for, or our
     /// window not in front).
     fn mouse(&mut self) -> Option<MouseState> {
+        None
+    }
+    /// The stand-in pad from mouse and keyboard ([`mnk`]), `None` with them
+    /// off: then the keys drive it by `FALLBACK_BUTTONS`.
+    fn mnk(&mut self) -> Option<PadState> {
         None
     }
     /// The pad in host slot `slot`, `None` when the slot is empty.
@@ -476,12 +486,15 @@ impl Hub {
 
     /// Reads the host once; device callbacks run on the calling thread.
     fn poll(&self) {
-        let (pads, keys, mouse) = {
+        let (pads, keys, mouse, mnk) = {
             let mut source = lock(&self.source);
             let pads: [_; PADS] = std::array::from_fn(|slot| source.pad(slot));
-            (pads, source.keys(), source.mouse())
+            // The keys first: they note what the F1 menu holds back.
+            let keys = source.keys();
+            (pads, keys, source.mouse(), source.mnk())
         };
-        let events = self.state().poll(&self.devices, self.one_pad, pads, keys, mouse);
+        let stand_in = mnk.unwrap_or_else(|| fallback(&keys));
+        let events = self.state().poll(&self.devices, self.one_pad, pads, keys, mouse, stand_in);
         self.deliver(events);
     }
 
@@ -528,12 +541,13 @@ impl State {
         pads: [Option<PadState>; PADS],
         keys: Vec<KeyState>,
         mouse: Option<MouseState>,
+        stand_in: PadState,
     ) -> Vec<Event> {
         let now = now();
         let mut events = std::mem::take(&mut self.pending);
         self.update(devices, MOUSE, mouse.map(Value::Mouse), now, &mut events);
         if one_pad {
-            let pad = pads.into_iter().flatten().fold(fallback(&keys), merged);
+            let pad = pads.into_iter().flatten().fold(stand_in, merged);
             self.update(devices, FALLBACK, Some(Value::Pad(pad)), now, &mut events);
             self.update(devices, KEYBOARD, Some(Value::Keys(keys)), now, &mut events);
             return events;
@@ -542,7 +556,7 @@ impl State {
         for (slot, pad) in pads.into_iter().enumerate() {
             self.update(devices, slot, pad.map(Value::Pad), now, &mut events);
         }
-        let fallback = (!any_pad).then(|| Value::Pad(fallback(&keys)));
+        let fallback = (!any_pad).then_some(Value::Pad(stand_in));
         self.update(devices, FALLBACK, fallback, now, &mut events);
         self.update(devices, KEYBOARD, Some(Value::Keys(keys)), now, &mut events);
         events
@@ -1203,6 +1217,44 @@ mod host {
     /// Asking XInput about an empty slot is slow; look again this often.
     const EMPTY_SLOT_RECHECK: Duration = Duration::from_secs(1);
 
+    /// Keys (and mouse buttons) held back from the title: every one held
+    /// while the F1 settings menu is open or at the poll it closes, each
+    /// until it is let go (Esc closing the menu would pause the game too).
+    static HELD_BACK: std::sync::Mutex<[bool; 256]> = std::sync::Mutex::new([false; 256]);
+    static MENU_WAS_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    fn down(vk: u8) -> bool {
+        // SAFETY: a plain query.
+        unsafe { GetAsyncKeyState(i32::from(vk)) < 0 }
+    }
+
+    /// Once a poll, before the keys are read: notes what the menu holds back.
+    /// Whether the menu is open.
+    fn hold_back() -> bool {
+        let open = victory_gpu::SETTINGS_MENU_OPEN.load(std::sync::atomic::Ordering::Relaxed);
+        let was = MENU_WAS_OPEN.swap(open, std::sync::atomic::Ordering::Relaxed);
+        if open || was {
+            let mut back = super::lock(&HELD_BACK);
+            for vk in 1..=0xFE_u8 {
+                if down(vk) {
+                    back[usize::from(vk)] = true;
+                }
+            }
+        }
+        open
+    }
+
+    /// Whether the title is to see `vk` held: held, and not held back.
+    fn held(vk: u8) -> bool {
+        let is_down = down(vk);
+        let mut back = super::lock(&HELD_BACK);
+        if back[usize::from(vk)] {
+            back[usize::from(vk)] = is_down;
+            return false;
+        }
+        is_down
+    }
+
     const BUTTONS: [(u16, u32); 14] = [
         (XINPUT_GAMEPAD_START, MENU),
         (XINPUT_GAMEPAD_BACK, VIEW),
@@ -1253,8 +1305,7 @@ mod host {
                 [0x01, 0x02, 0x04, 0x05, 0x06]
                     .into_iter()
                     .enumerate()
-                    // SAFETY: virtual-key state queries.
-                    .fold(0, |bits, (i, vk)| bits | (u32::from(unsafe { GetAsyncKeyState(vk) } < 0) << i))
+                    .fold(0, |bits, (i, vk)| bits | (u32::from(held(vk)) << i))
             };
             Some(super::apply_mouse_sample(&mut self.mouse, delta, buttons, menu_open))
         }
@@ -1286,17 +1337,29 @@ mod host {
             Some(pad)
         }
 
+        fn mnk(&mut self) -> Option<PadState> {
+            let pad = super::mnk::sample(held)?;
+            // The scripted keys (`VICTORY_KEYS`, test drives) press the
+            // stand-in pad's buttons by its old table, as without mouse and keyboard.
+            let scripted: Vec<KeyState> =
+                scripted().into_iter().map(|virtual_key| KeyState { virtual_key, ..Default::default() }).collect();
+            Some(if scripted.is_empty() { pad } else { super::merged(pad, super::fallback(&scripted)) })
+        }
+
         fn keys(&mut self) -> Vec<KeyState> {
+            // The F1 settings menu takes the keyboard while it is shown.
+            if hold_back() {
+                return Vec::new();
+            }
             let mut down = scripted();
             if focused() {
                 // Left/right modifier keys only, as devices report them; no
                 // mouse buttons (below 0x08).
-                let held: Vec<u8> = (0x08..=0xFE_u8)
+                let pressed: Vec<u8> = (0x08..=0xFE_u8)
                     .filter(|vk| !(0x10..=0x12).contains(vk) && !down.contains(vk))
-                    // SAFETY: plain queries.
-                    .filter(|&vk| unsafe { GetAsyncKeyState(i32::from(vk)) } < 0)
+                    .filter(|&vk| held(vk))
                     .collect();
-                down.extend(held);
+                down.extend(pressed);
             }
             down.into_iter()
                 .map(|vk| KeyState {
