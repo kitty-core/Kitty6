@@ -83,3 +83,6 @@ Thumbs.db
 /CLAUDE.md
 /AGENTS.md
 /docs/scouting.md
+
+# The player's settings (the F1 menu and launchers write it; docs/settings-file.md)
+/victory-settings.txt
