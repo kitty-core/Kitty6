@@ -132,6 +132,8 @@ d-pad, E d-pad right. Letters are read by position, so the layout works on any k
   is the largest part, 4 to 6 ms a frame), not the card: the card shows 100% busy at 95 of 215 W. Larger card
   copy caps, dropping the full-card waits of the title's barrier groups, and freeing 2.3 GB of RAM each changed
   nothing measurable. Next: the submitting thread, then RAM (about 1 GB free in heavy scenes).
+- Textures flash on and off where things are see-through (transparent surfaces). Seen in play, not yet
+  reproduced in a capture or traced to a pass.
 - Two victory-gpu tests (`indirect::tests::host_list_budget_starts_empty_at_each_submission`,
   `warp_batch_charges_every_execution`) fail, as on foxhound itself.
 
