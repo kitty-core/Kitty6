@@ -5,6 +5,11 @@
 //! only in builds with the `diagnostics` feature; a plain release build
 //! logs info and above whatever the filter asks for. `K6_LOG_FILE=<path>`
 //! sends it to a file instead of the console.
+//!
+//! The dev menu can lower the level at run time ([`set_ceiling`]): a ceiling
+//! under the filter, so a run started with a busy filter can be quieted
+//! without a restart. It never raises the level past what the filter lets
+//! through.
 
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::LevelFilter;
@@ -17,6 +22,32 @@ const CAP: LevelFilter = if cfg!(feature = "diagnostics") {
 } else {
     LevelFilter::INFO
 };
+
+/// The run-time ceiling: 0 as started (no ceiling), 1 warn, 2 error, 3 off.
+static CEILING: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// The ceilings' names, by [`ceiling`].
+pub const CEILINGS: [&str; 4] = ["as-started", "warn", "error", "off"];
+
+/// Sets the run-time ceiling (an index into [`CEILINGS`]; larger is quieter).
+pub fn set_ceiling(level: u8) {
+    CEILING.store(level.min(CEILINGS.len() as u8 - 1), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The run-time ceiling now (an index into [`CEILINGS`]).
+pub fn ceiling() -> u8 {
+    CEILING.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Whether an event of `level` passes the ceiling.
+fn under_ceiling(level: LevelFilter) -> bool {
+    match ceiling() {
+        0 => true,
+        1 => level <= LevelFilter::WARN,
+        2 => level <= LevelFilter::ERROR,
+        _ => false,
+    }
+}
 
 pub fn init(default_level: &str) {
     let filter = std::env::var("VICTORY_LOG")
@@ -39,7 +70,29 @@ pub fn init(default_level: &str) {
     };
     let _ = tracing_subscriber::registry()
         .with(CAP)
+        // (Under the filter: what the filter turns away stays off for good,
+        // so only events the filter lets through look at the ceiling.)
+        .with(tracing_subscriber::filter::filter_fn(|m| under_ceiling(LevelFilter::from_level(*m.level()))).with_max_level_hint(CAP))
         .with(filter)
         .with(tracing_subscriber::fmt::layer().with_target(true).with_ansi(ansi).with_writer(writer))
         .try_init();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_ceiling_only_lowers() {
+        set_ceiling(0);
+        assert!(under_ceiling(LevelFilter::TRACE));
+        set_ceiling(1);
+        assert!(under_ceiling(LevelFilter::WARN) && !under_ceiling(LevelFilter::INFO));
+        set_ceiling(2);
+        assert!(under_ceiling(LevelFilter::ERROR) && !under_ceiling(LevelFilter::WARN));
+        set_ceiling(9);
+        assert_eq!(ceiling(), 3);
+        assert!(!under_ceiling(LevelFilter::ERROR));
+        set_ceiling(0);
+    }
 }
