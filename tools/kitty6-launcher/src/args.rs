@@ -187,6 +187,7 @@ mod tests {
             hard_working_set: true,
             mnk: false,
             mouse_capture: false,
+            dev_preset: false,
         }
         .apply(&mut f);
         f.set("VICTORY_AMBIENT", "0.5");

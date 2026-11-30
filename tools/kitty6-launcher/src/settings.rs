@@ -187,11 +187,16 @@ pub const HARD_WS: &str = "K6_HARD_WORKING_SET";
 pub const MNK: &str = "VICTORY_MNK";
 pub const MOUSE_CAPTURE: &str = "VICTORY_MOUSE_CAPTURE";
 pub const MNK_BINDINGS: &str = "VICTORY_MNK_BINDINGS";
+/// The dev test preset: the speed-ups under test on the dev branch, and the
+/// transfer numbers in the log (`K6_XFER_STATS`). On together or off together.
+pub const DEV_PRESET: [&str; 4] = ["K6_DELTA", "K6_LINE_PACK", "VICTORY_SUBMIT_SPLIT", "K6_XFER_STATS"];
 
 /// The names the Settings and Controls pages show on their own; every other
 /// switch is listed under "extra switches".
-pub const MANAGED: [&str; 11] =
-    [MENU_CONSOLE, MENU_RES, MENU_DLSS, MENU_FRAMEGEN, MENU_FPS, PANEL, TRIM_CACHE, HARD_WS, MNK, MOUSE_CAPTURE, MNK_BINDINGS];
+pub const MANAGED: [&str; 15] = [
+    MENU_CONSOLE, MENU_RES, MENU_DLSS, MENU_FRAMEGEN, MENU_FPS, PANEL, TRIM_CACHE, HARD_WS, MNK, MOUSE_CAPTURE, MNK_BINDINGS,
+    DEV_PRESET[0], DEV_PRESET[1], DEV_PRESET[2], DEV_PRESET[3],
+];
 
 pub const HEADER: [&str; 3] = [
     "Kitty6 settings: the launcher and the in-game F1 menu both read and write this file.",
@@ -311,6 +316,8 @@ pub struct Choices {
     pub hard_working_set: bool,
     pub mnk: bool,
     pub mouse_capture: bool,
+    /// [`DEV_PRESET`]'s switches on.
+    pub dev_preset: bool,
 }
 
 impl Default for Choices {
@@ -327,6 +334,7 @@ impl Default for Choices {
             hard_working_set: false,
             mnk: true,
             mouse_capture: false,
+            dev_preset: false,
         }
     }
 }
@@ -357,6 +365,7 @@ impl Choices {
             hard_working_set: f.get(HARD_WS) == Some("1"),
             mnk: on(f.get(MNK)).unwrap_or(true),
             mouse_capture: on(f.get(MOUSE_CAPTURE)).unwrap_or(false),
+            dev_preset: DEV_PRESET.iter().all(|k| on(f.get(k)) == Some(true)),
         }
     }
 
@@ -372,6 +381,9 @@ impl Choices {
         f.put(HARD_WS, self.hard_working_set.then_some("1"));
         f.put(MNK, (!self.mnk).then_some("0"));
         f.put(MOUSE_CAPTURE, self.mouse_capture.then_some("1"));
+        for k in DEV_PRESET {
+            f.put(k, self.dev_preset.then_some("1"));
+        }
     }
 
     pub fn framegen_on(&self) -> bool {

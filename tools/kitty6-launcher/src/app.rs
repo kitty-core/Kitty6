@@ -1194,6 +1194,14 @@ impl App {
         theme::row(ui, "Panel numbers to the log", "Each panel update is also logged, which is where the live numbers here come from.", |ui| {
             prefs_changed |= theme::toggle(ui, &mut self.prefs.panel_log).changed();
         });
+        theme::row(
+            ui,
+            "Dev test preset",
+            "The speed-ups being tested on the dev branch: changed-lines transfer (K6_DELTA, K6_LINE_PACK), the next submission prepared while one is sent (VICTORY_SUBMIT_SPLIT), and transfer numbers in the log (K6_XFER_STATS). May show picture glitches.",
+            |ui| {
+                changed |= theme::toggle(ui, &mut self.choices.dev_preset).changed();
+            },
+        );
         theme::row(ui, "Run probe", "One CSV row a second in %LOCALAPPDATA%\\victory\\probes. victory probe-report compares two runs.", |ui| {
             prefs_changed |= theme::toggle(ui, &mut self.prefs.probe).changed();
         });
