@@ -150,6 +150,8 @@ d-pad, E d-pad right. Letters are read by position, so the layout works on any k
 - Private RAM climbs about 250 MB a minute in play (23 to 29 GB in 17 minutes), outside the host copies:
   a leak, see [docs/sync-pipeline.md](docs/sync-pipeline.md).
 - Mouse and keyboard: no clear way to slow a plane down to land.
+- A crash after about 40 minutes in the open world: the title wrote through a null pointer
+  (`+0x23cf683`) after a 24-second stall, with free RAM under 1 GB. See [docs/sync-pipeline.md](docs/sync-pipeline.md).
 - Two victory-gpu tests (`indirect::tests::host_list_budget_starts_empty_at_each_submission`,
   `warp_batch_charges_every_execution`) fail, as on foxhound itself.
 

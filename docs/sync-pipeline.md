@@ -155,3 +155,24 @@ All foxhound ports in, dev test preset, `VICTORY_FRAMEGEN_MARKERS=0`, frame gene
 - No errors. Warnings, other than DLSS's:
   - 200 "texture picked by index changed after its upload with nothing to tell of it"
   - 29 pipeline creation methods not implemented
+
+## Run 2026-11-30 (40 min, open world, crimes; crashed)
+
+With the DLSS reserve and the frame-generation markers off by default:
+
+- **DLSS works now**: 0 failed upscalings (28,409 done), against 3,513 "out of VRAM" failures before.
+  Frame generation engaged: 2 frames shown for each one rendered.
+- In the world: **18.2 fps rendered** (about 36 shown) at 6,140 draws. Frame time 55 ms:
+  - preparing 32 ms
+  - copies 14.4 ms for 59 MB
+  - present about 9.6 ms
+- **Memory**: private RAM 25.0 → 29.0 GB in 26 minutes; host copies grew 5.1 → 6.9 GB of that. Free RAM
+  went as low as 574 MB. 8.4 GB of commit was still left at the end, so the crash was not Windows refusing
+  memory.
+- **Crash**: unhandled `0xc0000005` in the title's own code (`victory-image+0x23cf683`, a write to address
+  0), on one of its threads (started at `+0x2215c35`).
+  - It came after about 24 seconds with no frames logged: the game stalled first.
+  - It is the first crash at this address in the logs.
+  - Next step: a run with `VICTORY_D3D12_DEBUG=0` (the default) and the crash dump, to see which call
+    gave the title a null pointer. The suspects are an allocation or an HLE call that returned nothing
+    while free RAM was under 1 GB.
