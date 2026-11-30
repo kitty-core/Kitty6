@@ -36,9 +36,39 @@ fn short(at: usize, len: usize) -> bool {
 }
 
 /// Whether a run of `len` bytes at offset `at` of a copy in the card's memory
-/// is no copy command of its own, but pairs of one dispatch.
+/// is no copy command of its own, but pairs or lines of one dispatch.
 pub(crate) fn goes_as_words(at: usize, len: usize) -> bool {
-    own() && short(at, len)
+    own() && (short(at, len) || packed(at, len))
+}
+
+/// Kitty6: whether runs of whole words of up to [`LINES_MOST`] bytes go as
+/// lines of a pack (`K6_LINE_PACK`, on with `K6_DELTA` unless `0`): each up
+/// to 64 bytes of the run in a slot of 64 bytes of the submission's memory,
+/// with its place in the copy and its words in an index, stored by one
+/// dispatch per copy ([`LINES`]) in place of a copy command each (runs over
+/// 256 bytes) or pairs of offset and word that take twice the run's bytes
+/// (runs up to 256 bytes). A refresh that takes only the 64-byte lines that
+/// changed (`crate::delta`) makes thousands of such runs a frame. Runs of up
+/// to 32 bytes stay pairs (fewer bytes than a slot).
+fn lines_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| match std::env::var_os("K6_LINE_PACK") {
+        Some(v) => v != "0",
+        None => crate::delta::on(),
+    })
+}
+
+/// The longest run a pack takes; longer ones are copies.
+const LINES_MOST: usize = 4096;
+
+/// Whether a run of `len` bytes at offset `at` goes as lines of a pack.
+fn packed(at: usize, len: usize) -> bool {
+    lines_on() && len > 32 && len <= LINES_MOST && at % 4 == 0 && len % 4 == 0
+}
+
+/// Lines of a pack that a run of `len` bytes takes.
+fn lines_of(len: usize) -> usize {
+    len.div_ceil(64)
 }
 
 /// Whether the title's bytes that go in under flights' writes
@@ -74,6 +104,26 @@ void main(uint3 id : SV_DispatchThreadID) {
 }
 "#;
 
+/// Kitty6's pack of lines ([`lines_on`]): an index of (offset in the copy,
+/// words) per line, and a slot of 64 bytes per line; sixteen threads a
+/// line, one a word.
+const LINES: &str = r#"
+#define RS "RootConstants(num32BitConstants=3, b0), SRV(t0), UAV(u0)"
+cbuffer Part : register(b0) { uint index; uint data; uint count; };
+ByteAddressBuffer pack : register(t0);
+RWByteAddressBuffer card : register(u0);
+[RootSignature(RS)]
+[numthreads(64, 1, 1)]
+void main(uint3 id : SV_DispatchThreadID) {
+    uint line = id.x >> 4;
+    uint word = id.x & 15u;
+    if (line >= count) return;
+    uint2 e = pack.Load2(index + line * 8u);
+    if (word >= e.y) return;
+    card.Store(e.x + word * 4u, pack.Load(data + line * 64u + word * 4u));
+}
+"#;
+
 struct Pass {
     root: ID3D12RootSignature,
     pso: ID3D12PipelineState,
@@ -81,8 +131,17 @@ struct Pass {
 
 fn pass(host: &Host) -> Option<&'static Pass> {
     static PASS: OnceLock<Option<Pass>> = OnceLock::new();
-    PASS.get_or_init(|| {
-        let code = compile(SCATTER, windows::core::s!("main"), windows::core::s!("cs_5_1")).ok()?;
+    PASS.get_or_init(|| make_pass(host, SCATTER, "victory: changed words sent to the card")).as_ref()
+}
+
+fn lines_pass(host: &Host) -> Option<&'static Pass> {
+    static PASS: OnceLock<Option<Pass>> = OnceLock::new();
+    PASS.get_or_init(|| make_pass(host, LINES, "kitty6: changed lines sent to the card")).as_ref()
+}
+
+fn make_pass(host: &Host, source: &str, label: &'static str) -> Option<Pass> {
+    {
+        let code = compile(source, windows::core::s!("main"), windows::core::s!("cs_5_1")).ok()?;
         // SAFETY: the code lives through the calls; the root signature is
         // inside it.
         unsafe {
@@ -98,11 +157,10 @@ fn pass(host: &Host) -> Option<&'static Pass> {
                     ..Default::default()
                 })
                 .ok()?;
-            name(&pso, || "victory: changed words sent to the card".into());
+            name(&pso, || label.into());
             Some(Pass { root, pso })
         }
-    })
-    .as_ref()
+    }
 }
 
 /// Memory a submission's sends come from, mapped.
@@ -173,11 +231,17 @@ pub(super) fn give_back(memory: Memory) {
 /// microseconds of taking them out of the CPU sides.
 pub(super) static STATS: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
 
+/// Kitty6: since the last frame-rate line, lines sent in packs and their
+/// bytes ([`lines_on`]).
+pub(super) static LINE_STATS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
 /// One copy's sends: ranges copied (offset in the copy, in the memory,
 /// bytes), and its pairs (where in the memory, how many).
 struct Copy {
     runs: Vec<(usize, u64, usize)>,
     pairs: (u64, u32),
+    /// Its pack of lines: where the index is, where the slots are, how many.
+    lines: (u64, u64, u32),
 }
 
 /// Where a submission's bytes are taken to.
@@ -193,20 +257,27 @@ const RUNS_AT_A_TIME: usize = 4096;
 pub(super) fn take(host: &Host, dirty: &[(std::sync::Arc<Shadow>, Vec<(usize, usize)>)]) -> Option<Own> {
     let began = std::time::Instant::now();
     pass(host)?;
-    // Runs of whole words of the copy: only those are pairs. (A byte beside
-    // them in a word may be the card's.)
-    let short = |&(a, b): &(usize, usize)| short(a, b - a);
+    let lines_on = lines_on() && lines_pass(host).is_some();
+    // Runs of whole words of the copy: only those are pairs or lines. (A
+    // byte beside them in a word may be the card's.)
+    let packed = |&(a, b): &(usize, usize)| lines_on && packed(a, b - a);
+    let short = |r: &(usize, usize)| !packed(r) && short(r.0, r.1 - r.0);
     let mut at = 0u64;
     let mut copies = Vec::with_capacity(dirty.len());
     for (_, ranges) in dirty {
         let mut runs = Vec::new();
-        for &(a, b) in ranges.iter().filter(|r| !short(r)) {
+        for &(a, b) in ranges.iter().filter(|r| !short(r) && !packed(r)) {
             runs.push((a, at, b - a));
             at += ((b - a) as u64).next_multiple_of(16);
         }
         let words: usize = ranges.iter().filter(|r| short(r)).map(|r| (r.1 - r.0) / 4).sum();
-        copies.push(Copy { runs, pairs: (at, words as u32) });
+        let pairs = (at, words as u32);
         at += (words as u64 * 8).next_multiple_of(16);
+        let lines: usize = ranges.iter().filter(|r| packed(r)).map(|r| lines_of(r.1 - r.0)).sum();
+        let index = at;
+        at += (lines as u64 * 8).next_multiple_of(64);
+        copies.push(Copy { runs, pairs, lines: (index, at, lines as u32) });
+        at += lines as u64 * 64;
     }
     if at == 0 {
         return None;
@@ -214,6 +285,8 @@ pub(super) fn take(host: &Host, dirty: &[(std::sync::Arc<Shadow>, Vec<(usize, us
     let memory = memory(host, at)?;
     let mut moves: Vec<(usize, usize, usize)> = Vec::new();
     let mut work: Vec<(usize, &[(usize, usize)], usize)> = Vec::new();
+    // Packs of lines: the CPU side, runs, where their index and slots start.
+    let mut packs: Vec<(usize, &[(usize, usize)], usize, usize)> = Vec::new();
     for ((shadow, ranges), copy) in dirty.iter().zip(&copies) {
         let from = shadow.card_data() as usize;
         moves.extend(copy.runs.iter().map(|&(a, to, n)| (from + a, memory.data + to as usize, n)));
@@ -224,6 +297,15 @@ pub(super) fn take(host: &Host, dirty: &[(std::sync::Arc<Shadow>, Vec<(usize, us
             if words > 0 {
                 work.push((from, ranges, to));
                 to += words * 8;
+            }
+        }
+        let (mut index, mut slots) = (memory.data + copy.lines.0 as usize, memory.data + copy.lines.1 as usize);
+        for ranges in ranges.chunks(RUNS_AT_A_TIME) {
+            let lines: usize = ranges.iter().filter(|r| packed(r)).map(|r| lines_of(r.1 - r.0)).sum();
+            if lines > 0 {
+                packs.push((from, ranges, index, slots));
+                index += lines * 8;
+                slots += lines * 64;
             }
         }
     }
@@ -245,6 +327,32 @@ pub(super) fn take(host: &Host, dirty: &[(std::sync::Arc<Shadow>, Vec<(usize, us
         }
     };
     crate::land::each_under(work.len(), &one);
+    let pack = |i: usize| {
+        let (from, ranges, index, slots) = packs[i];
+        let (mut index, mut slots) = (index as *mut [u32; 2], slots as *mut u8);
+        for &(a, b) in ranges.iter().filter(|r| packed(r)) {
+            let mut at = a;
+            while at < b {
+                let n = (b - at).min(64);
+                // SAFETY: inside the copy's CPU side (as for the pairs) and
+                // inside the memory, which has an entry and a slot for every
+                // line, a piece of work's behind the last one's.
+                unsafe {
+                    index.write([at as u32, (n / 4) as u32]);
+                    std::ptr::copy_nonoverlapping((from + at) as *const u8, slots, n);
+                    index = index.add(1);
+                    slots = slots.add(64);
+                }
+                at += n;
+            }
+        }
+    };
+    crate::land::each_under(packs.len(), &pack);
+    LINE_STATS[0].fetch_add(copies.iter().map(|c| u64::from(c.lines.2)).sum(), Ordering::Relaxed);
+    LINE_STATS[1].fetch_add(
+        dirty.iter().flat_map(|(_, r)| r.iter()).filter(|r| packed(r)).map(|r| (r.1 - r.0) as u64).sum(),
+        Ordering::Relaxed,
+    );
     STATS[0].fetch_add(moves.iter().map(|m| m.2 as u64).sum(), Ordering::Relaxed);
     STATS[1].fetch_add(moves.len() as u64, Ordering::Relaxed);
     STATS[2].fetch_add(copies.iter().map(|c| u64::from(c.pairs.1)).sum(), Ordering::Relaxed);
@@ -277,7 +385,7 @@ impl Own {
                 unsafe { list.CopyBufferRegion(&shadow.buffer, a as u64, &self.memory.buffer, from, n as u64) };
             }
             let mut state = (looked(shadow) || !copy.runs.is_empty()).then_some(dest);
-            if copy.pairs.1 > 0 {
+            if copy.pairs.1 > 0 || copy.lines.2 > 0 {
                 if let Some(was) = state {
                     first.push(transition(&shadow.buffer, was, write));
                 }
@@ -286,7 +394,7 @@ impl Own {
             let hashed = shadow.card_sides().is_some_and(|(_, before, _)| before.is_some());
             if let Some(was) = state
                 && hashed
-                && (!copy.runs.is_empty() || copy.pairs.1 > 0)
+                && (!copy.runs.is_empty() || copy.pairs.1 > 0 || copy.lines.2 > 0)
             {
                 last.push(transition(&shadow.buffer, was, read));
             }
@@ -312,6 +420,27 @@ impl Own {
                         let constants = [at as u32 + done * 8, n];
                         list.SetComputeRoot32BitConstants(0, 2, constants.as_ptr().cast(), 0);
                         list.Dispatch(n.div_ceil(64), 1, 1);
+                        done += n;
+                    }
+                }
+            }
+            if let Some(pass) = lines_pass(host)
+                && self.copies.iter().any(|c| c.lines.2 > 0)
+            {
+                list.SetComputeRootSignature(&pass.root);
+                list.SetPipelineState(&pass.pso);
+                list.SetComputeRootShaderResourceView(1, self.memory.buffer.GetGPUVirtualAddress());
+                for ((shadow, _), copy) in dirty.iter().zip(&self.copies).filter(|(_, c)| c.lines.2 > 0) {
+                    list.SetComputeRootUnorderedAccessView(2, shadow.buffer.GetGPUVirtualAddress());
+                    // Lines a dispatch takes: 16 threads each, groups of 64.
+                    const MOST: u32 = 4 * D3D12_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION;
+                    let (index, slots, lines) = copy.lines;
+                    let mut done = 0;
+                    while done < lines {
+                        let n = (lines - done).min(MOST);
+                        let constants = [index as u32 + done * 8, slots as u32 + done * 64, n];
+                        list.SetComputeRoot32BitConstants(0, 3, constants.as_ptr().cast(), 0);
+                        list.Dispatch(n.div_ceil(4), 1, 1);
                         done += n;
                     }
                 }

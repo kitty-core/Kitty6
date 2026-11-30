@@ -2427,7 +2427,7 @@ fn put_changed(at: usize, title: &[u8], merged: &[u8]) -> usize {
         }
         return merged.len();
     }
-    let mut runs = dword_runs(at, title, merged, 0);
+    let mut runs = word_runs(at, title, merged);
     if runs.len() > 64 {
         runs = dword_runs(at, title, merged, 32);
         PUT[3].fetch_add(1, Ordering::Relaxed);
@@ -4038,10 +4038,147 @@ impl Shadow {
         crate::copystat::add(crate::copystat::C::WholeBytes, (to - from) as u64);
         #[cfg(feature = "diagnostics")]
         let started = std::time::Instant::now();
-        self.copy(from, to);
+        // Kitty6: only the lines that changed, once every page of it was
+        // taken whole before (`crate::delta`).
+        if crate::delta::compares() && !crate::host::upcheck::on() && self.all_taken(from, to) {
+            self.copy_delta(from, to, crate::delta::Kind::Unwatched);
+        } else {
+            self.copy(from, to);
+            if crate::delta::compares() {
+                self.note_taken(from, to);
+            }
+        }
         #[cfg(feature = "diagnostics")]
         crate::copystat::whole(from, to - from, started.elapsed().as_micros() as u64);
         to - from
+    }
+
+    /// Whether every 64 KiB page of title memory `[from, to)` (inside the
+    /// buffer) was taken into the copy before ([`Shadow::note_taken`], or a
+    /// refresh trusting the write watch).
+    fn all_taken(&self, from: usize, to: usize) -> bool {
+        let base = self.start as usize / PAGE;
+        let copied = self.copied.lock().unwrap_or_else(|e| e.into_inner());
+        (from / PAGE..=(to - 1) / PAGE).all(|page| copied.get(page - base).is_some_and(|&at| at != 0))
+    }
+
+    /// Notes the pages that `[from, to)` (inside the buffer) holds whole, as
+    /// far as they lie in the buffer, as taken. For memory the write watch
+    /// does not cover (`copied` says nothing else of such a copy); 1 is an
+    /// asking older than any write the journal could report.
+    fn note_taken(&self, from: usize, to: usize) {
+        let (start, end) = (self.start as usize, (self.start + self.len) as usize);
+        let base = start / PAGE;
+        let mut copied = self.copied.lock().unwrap_or_else(|e| e.into_inner());
+        for page in from / PAGE..=(to - 1) / PAGE {
+            if (page * PAGE).max(start) >= from
+                && ((page + 1) * PAGE).min(end) <= to
+                && let Some(at) = copied.get_mut(page - base)
+                && *at == 0
+            {
+                *at = 1;
+            }
+        }
+    }
+
+    /// [`Shadow::copy`] of title memory `[from, to)` that stores, and sends
+    /// to the card, only the 64-byte lines that differ from what the copy
+    /// holds ([`crate::delta`]; with `K6_XFER_STATS` alone everything is
+    /// taken as before and only counted). Every page of it was taken into
+    /// the copy before. Long ranges are cut into parts done on the wide
+    /// threads. Returns the bytes of the range.
+    fn copy_delta(&self, from: usize, to: usize, kind: crate::delta::Kind) -> usize {
+        const PART: usize = 256 << 10;
+        let (start, end) = (self.start as usize, (self.start + self.len) as usize);
+        let (from, to) = (from.max(start), to.min(end));
+        if from >= to {
+            return 0;
+        }
+        let apply = crate::delta::on();
+        let began = std::time::Instant::now();
+        let mut runs = crate::delta::runs();
+        let mut waited = 0;
+        if to - from < 1 << 20 {
+            self.delta_part(from, to, apply, &mut runs);
+        } else {
+            // Parts on 64 KiB pages; each finds its own runs, in order.
+            let base = from / PAGE * PAGE;
+            let n = (to - base).div_ceil(PART);
+            let mut parts: Vec<Vec<(usize, usize)>> = (0..n).map(|_| crate::delta::runs()).collect();
+            let outs = parts.as_mut_ptr() as usize;
+            let this = std::ptr::from_ref(self) as usize;
+            let spread = std::time::Instant::now();
+            wide_each(n, move |i| {
+                // SAFETY: `wide_each` returns when every part is done, before
+                // the borrows of `self` and `parts` end; each part has its
+                // own run list and its own bytes of the copy.
+                let (this, out) = unsafe { (&*(this as *const Shadow), &mut *(outs as *mut Vec<(usize, usize)>).add(i)) };
+                let (a, b) = ((base + i * PART).max(from), (base + (i + 1) * PART).min(to));
+                if a < b {
+                    this.delta_part(a, b, apply, out);
+                }
+            });
+            waited = spread.elapsed().as_micros() as u64;
+            for part in parts {
+                for &run in &part {
+                    crate::delta::push_run(&mut runs, run);
+                }
+                crate::delta::give_back(part);
+            }
+        }
+        crate::delta::count(kind, to - from, &runs);
+        if apply {
+            for &(a, b) in &runs {
+                self.changed(a, b);
+            }
+            self.card_changed_runs(runs.iter().copied());
+        } else {
+            self.changed(from - start, to - start);
+            self.card_changed(from - start, to - start);
+        }
+        crate::delta::give_back(runs);
+        crate::delta::timed(began.elapsed().as_micros() as u64, waited);
+        to - from
+    }
+
+    /// A part of [`Shadow::copy_delta`]: `[from, to)` (title addresses,
+    /// inside the buffer) read 64 KiB page by page into memory of this
+    /// thread's, compared with the copy by lines, and the lines that differ
+    /// stored (all of it without `apply`). The runs that differ, as offsets
+    /// in the copy, go onto `out`.
+    fn delta_part(&self, from: usize, to: usize, apply: bool, out: &mut Vec<(usize, usize)>) {
+        thread_local! {
+            static TITLE: std::cell::RefCell<(Vec<u8>, Vec<(u32, u32)>)> = const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
+        }
+        let start = self.start as usize;
+        TITLE.with_borrow_mut(|(title, lines)| {
+            title.resize(PAGE, 0);
+            let mut at = from;
+            while at < to {
+                let n = (PAGE - at % PAGE).min(to - at);
+                let title = &mut title[..n];
+                // (Pages that are not there read as zeros, as in `copy`.)
+                crate::host::copy_mapped(title.as_mut_ptr(), at as *const u8, n, false);
+                // SAFETY: inside the mapping of the copy's CPU side, which
+                // nothing else writes there: no shader's range holds it,
+                // and the parts of a refresh lie apart.
+                let held = unsafe { std::slice::from_raw_parts_mut(self.data.add(at - start), n) };
+                lines.clear();
+                crate::delta::line_runs(title, held, (at - start) % crate::delta::LINE, lines);
+                let off = at - start;
+                for &(a, b) in lines.iter() {
+                    let (a, b) = (a as usize, b as usize);
+                    if apply {
+                        held[a..b].copy_from_slice(&title[a..b]);
+                    }
+                    crate::delta::push_run(out, (off + a, off + b));
+                }
+                if !apply {
+                    held.copy_from_slice(title);
+                }
+                at += n;
+            }
+        });
     }
 
     /// Diagnostic (`VICTORY_REFRESH_CHECK=1`; off by default): after a
@@ -4290,6 +4427,11 @@ impl Shadow {
             if known && self.card.is_some() && self.landing.load(Ordering::Acquire) && land_echo() && !crate::host::upcheck::on() {
                 return self.take_landed(from, to);
             }
+            // Kitty6: pages taken before, by the lines that changed.
+            if known && crate::delta::compares() && !crate::host::upcheck::on() {
+                let kind = if self.card.is_some() { crate::delta::Kind::Carded } else { crate::delta::Kind::Single };
+                return self.copy_delta(from, to, kind);
+            }
             return self.copy(from, to);
         };
         let whole = !known && card.before.lock().unwrap_or_else(|e| e.into_inner()).is_none();
@@ -4308,7 +4450,7 @@ impl Shadow {
                 // refresh lie apart.
                 let held = unsafe { std::slice::from_raw_parts_mut(self.data.add(at - start), n) };
                 let was = crate::host::upcheck::on().then(|| held.to_vec());
-                let runs = if whole { vec![(0, n)] } else { dword_runs(at, held, title, 0) };
+                let runs = if whole { vec![(0, n)] } else { word_runs(at, held, title) };
                 for &(a, len) in &runs {
                     held[a..a + len].copy_from_slice(&title[a..a + len]);
                     self.changed(at - start + a, at - start + a + len);

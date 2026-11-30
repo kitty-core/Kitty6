@@ -3824,6 +3824,14 @@ fn late_line(frames: f64) {
                 t[2],
                 t[3] / 1000.0,
             );
+            let l: Vec<f64> = send::LINE_STATS.iter().map(|r| r.swap(0, Ordering::Relaxed) as f64 / frames).collect();
+            if l[0] > 0.0 {
+                tracing::info!(
+                    "K6 line packs per frame (K6_LINE_PACK): {:.0} lines of runs of {:.2} MB, stored by one dispatch per copy",
+                    l[0],
+                    l[1] / (1 << 20) as f64,
+                );
+            }
         }
         let t: Vec<f64> = torn::STATS.iter().map(|r| r.swap(0, Ordering::Relaxed) as f64 / frames).collect();
         if t[0] > 0.0 {
@@ -8079,6 +8087,7 @@ fn split_line(frames: f64) {
     let a: Vec<f64> = crate::watch::asks().iter().map(|&n| n as f64 / frames).collect();
     let h: Vec<f64> = crate::draw::HEAP_SPLIT.iter().map(|n| n.swap(0, Ordering::Relaxed) as f64 / 1e6 / frames).collect();
     let s: Vec<f64> = crate::shadow::send_stats().iter().map(|&n| n as f64 / frames).collect();
+    crate::delta::line(frames);
     if e[0] > 0.0 {
         tracing::info!(
             "asked early by a thread of its own per frame: {:.0} pieces of 2 MiB, {:.1} ms (VICTORY_ASK_EARLY)",
