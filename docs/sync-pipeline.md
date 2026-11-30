@@ -173,6 +173,6 @@ With the DLSS reserve and the frame-generation markers off by default:
   0), on one of its threads (started at `+0x2215c35`).
   - It came after about 24 seconds with no frames logged: the game stalled first.
   - It is the first crash at this address in the logs.
-  - Next step: a run with `VICTORY_D3D12_DEBUG=0` (the default) and the crash dump, to see which call
-    gave the title a null pointer. The suspects are an allocation or an HLE call that returned nothing
+  - Next step: find which call gave the title a null pointer, from the code at that address and what
+    the thread called last. The suspects are an allocation or an HLE call that returned nothing
     while free RAM was under 1 GB.
