@@ -118,3 +118,19 @@ A report from elsewhere; not yet confirmed. To check from the monitored run's pr
 
 The choppy audio after about 20 minutes, and slowdown in long sessions, fit a leak or growing
 per-frame work. Foxhound 0.2.0-pre.4 fixed a "long-session slowdown", worth checking for a port.
+
+## Run 2026-11-29 (25 min, launcher, K6_DELTA + LINE_PACK + SUBMIT_SPLIT)
+
+In the world (1,000+ draws), medians per frame, p90 in brackets:
+
+- 20.0 fps (26.2) at 4,870 draws; lowest 3-8 fps around 21 and 25 min (the first mission, 5,000-10,800 draws).
+- **Preparing (submitting thread): 28.9 ms (37.3).**
+  - Copies: 12.9 ms for 40.9 MB (about 3 GB/s).
+  - Copy-back: 6.5 ms for 1.2 MB. That is waiting, not bytes.
+  - Textures: 1.4 ms for 33.7 MB.
+- `K6_DELTA` works where it applies: of 8.7 MB of written pages of card copies, 0.8 MB differed. The 41 MB
+  of "copies" are not that refresh, so the next win is finding what they are and moving them to the card
+  or into the delta path.
+- **Leak**: private RAM 23.1 GB → 28.9 GB over 17 min. Host copies of title memory stayed 4.5-6.3 GB, so
+  about 4.7 GB of growth is elsewhere. The log also says "private bytes grew 2113 MB while lists were
+  made", which points at pipelines or the driver's cache. Free RAM fell to 1.7 GB.
