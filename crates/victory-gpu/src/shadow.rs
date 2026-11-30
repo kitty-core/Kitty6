@@ -767,10 +767,23 @@ pub(crate) fn stale_pages(most: usize, say: &mut dyn FnMut(&Shadow, usize, usize
 
 /// Copies of memory (from, to, bytes: apart), on several threads if they are
 /// many.
+/// Ported from trustno1-coder/VIctory-NVIDIA #2509 (wrq2007) and the change it
+/// builds on: copies go wide from 256 KiB, or from 64 runs over 128 KiB
+/// (many small runs), not only past 4 MiB. `VICTORY_PARALLEL_COPY=0`: as before.
+fn parallel_copies(runs: usize, bytes: usize) -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var_os("VICTORY_PARALLEL_COPY").is_none_or(|v| v != "0")) {
+        return bytes > 4 << 20;
+    }
+    bytes >= 256 << 10 || (runs >= 64 && bytes > 128 << 10)
+}
+
 pub(crate) fn copy_all(copies: Vec<(usize, usize, usize)>) {
     let bytes: usize = copies.iter().map(|c| c.2).sum();
-    if bytes > 4 << 20 {
-        wide(copy_jobs(copies));
+    if parallel_copies(copies.len(), bytes) {
+        // Pieces of 128 KiB under 4 MiB, so the work is cut at least in two.
+        let job = if bytes > 4 << 20 { WIDE_JOB } else { 128 << 10 };
+        wide(copy_jobs_of(copies, job));
         return;
     }
     for (src, dst, len) in copies {
@@ -1706,6 +1719,10 @@ pub(crate) fn take_snapshots() {
 /// `copies` (from, to, bytes) as pieces of work of about [`WIDE_JOB`]
 /// bytes each: long ones cut, short ones together.
 fn copy_jobs(copies: Vec<(usize, usize, usize)>) -> Vec<Job> {
+    copy_jobs_of(copies, WIDE_JOB)
+}
+
+fn copy_jobs_of(copies: Vec<(usize, usize, usize)>, job: usize) -> Vec<Job> {
     let mut jobs: Vec<Job> = Vec::new();
     let mut group: Vec<(usize, usize, usize)> = Vec::new();
     let mut bytes = 0;
@@ -1724,11 +1741,11 @@ fn copy_jobs(copies: Vec<(usize, usize, usize)>) -> Vec<Job> {
     for (src, dst, len) in copies {
         let mut at = 0;
         while at < len {
-            let n = (WIDE_JOB - bytes).min(len - at);
+            let n = (job - bytes).min(len - at);
             group.push((src + at, dst + at, n));
             at += n;
             bytes += n;
-            if bytes >= WIDE_JOB {
+            if bytes >= job {
                 flush(&mut group, &mut jobs);
                 bytes = 0;
             }
