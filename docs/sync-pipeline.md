@@ -1,0 +1,120 @@
+# Kitty6 sync pipeline (plan)
+
+The layer keeps a copy of title memory for the card. Each submission it finds what the title's CPU
+changed, sends that up, and copies back what shaders wrote. In heavy scenes that work, on the
+submitting thread, is what holds the frame rate down. It is not the card and not recording draws:
+the card shows 100% busy at 95 of 215 W, and the list recorders are 72% idle. Profiling puts 24.8% in
+`Host::submit` and 10.3% in `shadow::wide` (write-watch asks, `safe_copy`, event waits). Streaming
+loads ("hotloads") make it worse: a burst of new data goes up in one frame and the frame stalls.
+
+Goal: **the same data reaches the card, in less work per frame and smaller pieces at a time**, with the
+submitting thread doing as little of it as possible.
+
+## Today's pieces
+
+Already on k6-fox, which the pipeline builds on:
+
+| Piece | Switch | State |
+|---|---|---|
+| 64-byte line compare, only changed lines sent | `K6_DELTA` | on in settings; suspected cause of the noisy-face corruption |
+| Changed lines packed, one dispatch per copy | `K6_LINE_PACK` | on with `K6_DELTA` |
+| Next submission prepared while one is sent | `VICTORY_SUBMIT_SPLIT` | foxhound port; +2-5 fps in cutscenes |
+| Nearby changed page pieces copied as one | (trustno1 #2971) | on |
+| Small copies by SSE2 | `VICTORY_SMALL_COPY` | on |
+| Copies split across threads from 256 KiB | `VICTORY_PARALLEL_COPY` | on |
+| Skip copy-back into title memory | `K6_NO_COPYBACK` | experiment, unsafe; +1-2 fps only |
+
+## Stages
+
+```
+ title CPU writes ──► 1 journal ──► 2 diff ──► 3 pack ──► 4 transport ──► card
+                                                                   │
+ card writes ◄──────────────────── 6 copy-back (only what is read) ◄┘
+                         5 budget: what must go this frame, what can wait
+```
+
+### 1. Journal: one change list per frame, not per submission
+
+- One write-watch ask per frame over **sorted, merged** ranges, instead of asking per submission.
+  `watch::ask_rest` tests every range against every earlier one, which is O(n²); a sort and sweep
+  fixes it.
+- Our own writes (`watch::wrote`, the title's buffer copies done by us) go in directly, as today.
+- Card copies are taken from a list of touched copies, not by walking all of them. That is the idea
+  in fayberr `f7bdf34be` and voidopcode `765d4dada`: port it first.
+- Output: per copy, a sorted list of dirty 4 KiB page runs. It is built on a helper thread, one frame
+  ahead (`SUBMIT_SPLIT`'s split point).
+
+### 2. Diff: find the changed lines, off the submitting thread
+
+- `delta.rs`'s AVX2 compare of 64-byte lines over the journal's pages only, on the wide threads.
+- **Fix correctness first.** Add `K6_SYNC_VERIFY=N`: every N frames, hash the card side against the
+  CPU side for a few copies and log the first differing line, with its copy and offset. The suspect is
+  a line the CPU side already matched because a shader's write was merged into it, while the card side
+  was older (or the reverse). Verify must be clean before `K6_DELTA` is on by default.
+
+### 3. Pack
+
+- Today's line packs, plus runs of more than 4 KiB going as plain copies (as now).
+- A **persistent upload ring**: one mapped upload heap, fence-recycled, in place of `shared_buffer`
+  growing in 16 MiB steps and never shrinking. That growth is also a memory-leak suspect (see below).
+
+### 4. Transport
+
+- **Small and hot** (under ~64 KiB a copy, changing most frames): written straight into CPU-visible
+  card memory (ReBAR, write-combined). There is no staging copy at all. See brothernog
+  `VICTORY_BAR_SMART_MB` (`a76bfa5c6`) and our existing `VICTORY_WC_BAR`.
+- **Lines**: the pack's scatter dispatch on the direct queue, as now.
+- **Bulk and hotloads**: copy queue, async, fenced against the first submission that reads them.
+
+### 5. Budget: hotloads in pieces
+
+The core of "transfer less at once, same data":
+
+- Each submission declares the ranges its draws read. Dirty data a submission **reads** goes now.
+  Dirty data it **doesn't** read (streamed-in buffers and textures not drawn yet) goes into a
+  backlog queue.
+- The backlog drains on the copy queue under a per-frame byte budget (`K6_SYNC_BUDGET_MB`, default
+  from measurement: start at 64 MB/frame), oldest first. A range is pulled forward the moment a
+  submission reads it.
+- A backlog entry that the CPU writes again before it goes up is sent once, with the newer bytes.
+- Result: a 300 MB streaming burst becomes several frames of 64 MB instead of one 300 MB stall. The
+  card never draws stale data, because anything read goes first.
+
+### 6. Copy-back: only what the title reads
+
+From the Reddit report: of 105 watched buffers, 64 were never touched by the CPU after startup, and
+those carry most of the copy-back.
+
+- `K6_READ_DETECT=1`: trim the pages of copy-back buffers from the working set, then check twice a
+  second which have come back (`QueryWorkingSetEx`). A page that is back was touched. This changes no
+  protections and moves no data.
+- Buffers not touched for N seconds stop being copied back. **Re-arm** on a touch: a buffer marked
+  "not read" keeps its pages out of the working set; when one comes back, copy-back resumes for that
+  buffer. One late frame of stale data is the worst case.
+- This replaces `K6_NO_COPYBACK` (all or nothing) with a per-buffer decision.
+
+## Order of work
+
+1. `K6_SYNC_VERIFY`; find and fix the `K6_DELTA` corruption.
+2. Journal: sort/merge in `ask_rest`, touched-copy list (fayberr/voidopcode port), once per frame.
+3. Copy-back read detector and per-buffer skip (biggest single gap, by the Reddit numbers).
+4. Upload ring (also closes a leak suspect).
+5. Budgeted backlog for hotloads.
+6. ReBAR direct writes for small, hot copies.
+
+Measure every step with a fixed route (boat scene, then the city), with `K6_XFER_STATS=1` and the
+probe CSV: MB sent per frame, submit-thread ms, fps by draw band, private RAM.
+
+## Memory leak (to confirm)
+
+A report from elsewhere; not yet confirmed. To check from the monitored run's probe CSV:
+`private_mb` over time in the same scene should be flat. A steady climb points at one of these:
+
+- `shared_buffer` fetch and send buffers that grow in 16 MiB steps and are never given back.
+- Copy-back fetch buffers (`f.buffer`, `work.fetched`) that grow the same way.
+- Texture pool pieces kept as "resting".
+- Host copies of title memory that is freed and reused at other addresses, if the old copy is never
+  dropped.
+
+The choppy audio after about 20 minutes, and slowdown in long sessions, fit a leak or growing
+per-frame work. Foxhound 0.2.0-pre.4 fixed a "long-session slowdown", worth checking for a port.
