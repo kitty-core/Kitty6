@@ -1597,6 +1597,7 @@ pub(crate) extern "system" fn create_placed_srv(
     handle: u64,
 ) {
     if let (Some(resource), Some(desc)) = (words(resource), words(desc)) {
+        let (resource, desc) = normal_placed(false, resource, desc);
         record(handle, View::Placed(false, resource, desc));
     }
 }
@@ -1608,8 +1609,86 @@ pub(crate) extern "system" fn create_placed_uav(
     handle: u64,
 ) {
     if let (Some(resource), Some(desc)) = (words(resource), words(desc)) {
+        let (resource, desc) = normal_placed(true, resource, desc);
         record(handle, View::Placed(true, resource, desc));
     }
+}
+
+/// A placed view as the title gives it carries bytes no view reads: the
+/// padding of the resource description (words 1 and 13), of a shader
+/// resource view's description (word 3), and the union's words past the
+/// member of the view's dimension. The title leaves them as its stack held
+/// them, so nearly every view of placed memory was a shape of its own: run
+/// leak1 filled the 4,194,304 shapes the records can name in 20 minutes on
+/// the water, then made 5.6 million table entries that nothing lets go
+/// (3.3 GB), and the frame time doubled; the reported slow-down, white
+/// picture and stuttering sound after long play. Those bytes are cleared.
+/// A buffer view's first element is folded into its address and its
+/// buffer's width made the view's own length (the bytes it reads), so
+/// views of one ring of buffers at many offsets are one shape.
+/// `VICTORY_PLACED_NORMAL=0`: kept as the title gave them, as before.
+fn normal_placed(unordered: bool, mut resource: [u32; 14], mut desc: [u32; 16]) -> ([u32; 14], [u32; 16]) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var_os("VICTORY_PLACED_NORMAL").is_none_or(|v| v != "0")) {
+        return (resource, desc);
+    }
+    resource[1] = 0;
+    resource[13] = 0;
+    // The union's first word, and the words of the dimension's member
+    // (unknown dimensions keep all of them).
+    let (start, used) = if unordered {
+        (2, match desc[1] {
+            1 => 7,
+            2 => 1,
+            3 => 3,
+            4 => 2,
+            5 => 4,
+            6 => 1,
+            7 => 2,
+            8 => 3,
+            _ => 8,
+        })
+    } else {
+        desc[3] = 0;
+        (4, match desc[1] {
+            1 => 5,
+            2 => 3,
+            3 => 5,
+            4 => 4,
+            5 => 6,
+            6 => 1,
+            7 => 2,
+            8 => 3,
+            9 => 3,
+            10 => 5,
+            11 => 2,
+            _ => 6,
+        })
+    };
+    for w in &mut desc[(start + used).min(10)..10] {
+        *w = 0;
+    }
+    // A buffer view of a buffer: its first element into its address.
+    if resource[0] == 1 && desc[1] == 1 {
+        let (count, stride, flags) = if unordered { (desc[4], desc[5], desc[8]) } else { (desc[6], desc[7], desc[8]) };
+        // (Raw: a flag of 1 in both kinds of view.)
+        let element = if stride > 0 {
+            u64::from(stride)
+        } else if flags & 1 != 0 {
+            4
+        } else {
+            crate::resource::element(desc[0]).map_or(0, |(bytes, _)| bytes)
+        };
+        if element > 0 {
+            let first = u64::from(desc[start]) | u64::from(desc[start + 1]) << 32;
+            let address = (u64::from(desc[10]) | u64::from(desc[11]) << 32).wrapping_add(first.wrapping_mul(element));
+            let len = u64::from(count) * element;
+            (desc[start], desc[start + 1]) = (0, 0);
+            (desc[10], desc[11]) = (address as u32, (address >> 32) as u32);
+            (resource[4], resource[5]) = (len as u32, (len >> 32) as u32);
+        }
+    }
+    (resource, desc)
 }
 
 /// Device method.
@@ -2002,13 +2081,15 @@ mod tests {
         // A resource description and a view no other test uses.
         let resource: [u32; 14] = std::array::from_fn(|k| 0x5ee0_0000 + k as u32);
         let mut desc: [u32; 16] = std::array::from_fn(|k| 0x7a70_0000 + k as u32);
+        // (As views are kept: their padding cleared, `normal_placed`.)
+        let kept = normal_placed(false, resource, desc).0;
         let mine = |v: &View| match v {
             View::Constant(address, _) => (0x6_0000_0000..0x6_1000_0000).contains(address),
-            View::Placed(_, r, _) => *r == resource,
+            View::Placed(_, r, _) => *r == kept,
             _ => false,
         };
         let entries = || VIEWS.read().unwrap().list.iter().filter(|(v, _)| mine(v)).count();
-        let shapes = || VIEWS.read().unwrap().shapes.iter().filter(|s| s.1 == resource).count();
+        let shapes = || VIEWS.read().unwrap().shapes.iter().filter(|s| s.1 == kept).count();
         for n in 0..20_000u64 {
             let address = 0x6_0000_0000 + n * 0x100;
             create_cbv(null, &[address as u32, (address >> 32) as u32, 512, 0], at);
@@ -2016,18 +2097,21 @@ mod tests {
             let placed = 0xd_4940_0000 + n * 0x1_0000;
             (desc[10], desc[11]) = (placed as u32, (placed >> 32) as u32);
             create_placed_srv(null, &resource, &desc, at);
-            assert_eq!(view(at), Some(View::Placed(false, resource, desc)));
+            let (r, d) = normal_placed(false, resource, desc);
+            assert_eq!(view(at), Some(View::Placed(false, r, d)));
         }
         assert_eq!(entries(), 0, "no table entries");
         assert_eq!(shapes(), 1, "one shape for 20,000 placed views");
         // The same shape, unordered: another shape.
         create_placed_uav(null, &resource, &desc, at);
-        assert_eq!(view(at), Some(View::Placed(true, resource, desc)));
+        let (r, d) = normal_placed(true, resource, desc);
+        assert_eq!(view(at), Some(View::Placed(true, r, d)));
         assert_eq!(shapes(), 2);
         // Placed memory past 1 TiB (not title memory) is a table entry.
         (desc[10], desc[11]) = (0, 0x100);
         create_placed_srv(null, &resource, &desc, at);
-        assert_eq!(view(at), Some(View::Placed(false, resource, desc)));
+        let (r, d) = normal_placed(false, resource, desc);
+        assert_eq!(view(at), Some(View::Placed(false, r, d)));
         assert_eq!(entries(), 1);
         // A record's words are the same for the same view (the host knows
         // a slot's view by them), and differ with the address.
