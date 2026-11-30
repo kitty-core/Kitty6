@@ -285,11 +285,14 @@ fn calls() -> std::sync::MutexGuard<'static, Calls> {
 /// title's thread had then gone on for most of a frame, and our present
 /// runs on the line's thread after its submissions.
 ///
+/// Kitty6: off by default (`VICTORY_FRAMEGEN_MARKERS=1` turns it on): with
+/// it on, the present waited about 57 ms a frame here (RTX 4070, Series S).
+///
 /// A frame is its present's number ([`crate::queue`]): the title's next
 /// present is the frame its markers are set for.
 fn title_markers() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_FRAMEGEN_MARKERS").is_none_or(|v| v != "0"))
+    *ON.get_or_init(|| std::env::var_os("VICTORY_FRAMEGEN_MARKERS").is_some_and(|v| v != "0"))
 }
 
 /// Of [`MARKED`], by the marker they keep.
