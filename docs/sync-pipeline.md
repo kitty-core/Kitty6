@@ -134,3 +134,24 @@ In the world (1,000+ draws), medians per frame, p90 in brackets:
 - **Leak**: private RAM 23.1 GB → 28.9 GB over 17 min. Host copies of title memory stayed 4.5-6.3 GB, so
   about 4.7 GB of growth is elsewhere. The log also says "private bytes grew 2113 MB while lists were
   made", which points at pipelines or the driver's cache. Free RAM fell to 1.7 GB.
+
+## Run 2026-11-29 evening (45 min: first mission, drive to the city, police shootout)
+
+All foxhound ports in, dev test preset, `VICTORY_FRAMEGEN_MARKERS=0`, frame generation set to 2x.
+
+- In the world: **18.1 fps** median (13.8 at p10, 25.3 at p90) at 5,420 draws.
+- Frame time **55 ms**, of which preparing takes 28 ms:
+  - copies 12.6 ms for 53 MB
+  - copy-back 6.8 ms
+  - present about 12 ms
+  - The rest is waits.
+- **Card memory full**: textures grew to the budget (10,970 of 11,011 MB). DLSS failed 3,513 times "out of
+  VRAM" (the output keeps the old picture), and frame generation stayed off (0 presents with it on).
+  - Fixed: the texture line now keeps 1 GB free for DLSS, 1.5 GB with frame generation
+    (`K6_DLSS_RESERVE_MB`).
+- **Memory**: private RAM 25.6 → 30.0 GB in 40 minutes, about 110 MB a minute, half the earlier rate.
+  - Host copies grew 4.8 → 7.0 GB of that.
+  - Free RAM sat at 1.8–3 GB.
+- No errors. Warnings, other than DLSS's:
+  - 200 "texture picked by index changed after its upload with nothing to tell of it"
+  - 29 pipeline creation methods not implemented

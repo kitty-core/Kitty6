@@ -2142,7 +2142,31 @@ pub(crate) fn room_line(budget: u64) -> u64 {
 /// to textures there, and keeps 90 % on cards of 7.5 GB or less.
 #[cfg(any(windows, test))]
 fn line_for(budget: u64) -> u64 {
-    budget.saturating_sub((768u64 << 20).max(budget / 20)).max(budget / 100 * 90)
+    budget.saturating_sub((768u64 << 20).max(budget / 20)).max(budget / 100 * 90).saturating_sub(dlss_reserve())
+}
+
+/// Kitty6: card memory kept free for DLSS and frame generation, which make
+/// their own resources with no room test (`K6_DLSS_RESERVE_MB`; by default
+/// 1,024 MB with DLSS on, 1,536 MB with frame generation too, else 0). In a
+/// 45-minute run on a 12 GB card the textures filled the budget (10,970 of
+/// 11,011 MB) and DLSS failed 3,513 times "out of VRAM", frame generation
+/// staying off.
+#[cfg(any(windows, test))]
+fn dlss_reserve() -> u64 {
+    static MB: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *MB.get_or_init(|| {
+        if let Some(mb) = std::env::var("K6_DLSS_RESERVE_MB").ok().and_then(|v| v.trim().parse::<u64>().ok()) {
+            return mb;
+        }
+        let on = |k: &str| std::env::var(k).is_ok_and(|v| !v.trim().is_empty() && v.trim() != "0" && v.trim() != "off");
+        if cfg!(test) || !on("VICTORY_DLSS") {
+            0
+        } else if on("VICTORY_FRAMEGEN") {
+            1536
+        } else {
+            1024
+        }
+    }) << 20
 }
 
 /// For the card accounting line ([`card_accounting`]): the title texture
