@@ -4885,10 +4885,6 @@ impl Host {
         }
         // The sends these flights ran behind, all a fetch on the copy queue
         // is known to have run behind.
-        // K6_NO_COPYBACK: nothing comes down from the card at all.
-        if crate::shadow::no_copy_back() {
-            pieces.clear();
-        }
         let behind = plans.iter().map(|p| p.0.sent_as).max().unwrap_or(0);
         if pieces.is_empty() {
             // Nothing to fetch: every send so far is older than the next
@@ -5218,9 +5214,6 @@ impl Host {
                 }
             }
             crate::shadow::CARD_STATS[2].fetch_add(u64::from(r.span.pieces), Ordering::Relaxed);
-        }
-        if crate::shadow::no_copy_back() {
-            pieces.clear();
         }
         let mut written = vec![0usize; plan.ranges.len()];
         if !pieces.is_empty() {
