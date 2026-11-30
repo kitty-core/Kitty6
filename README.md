@@ -131,6 +131,10 @@ d-pad, E d-pad right. Letters are read by position, so the layout works on any k
 
 ### Known open issues
 
+- **Experiment:** `K6_NO_COPYBACK=1` skips copying what the card wrote back into title memory (a reported
+  test found the title never reads most of it, and it is the gap to 30 fps in the city). Untested here: anything
+  the title does read back stays stale.
+
 - `6b82bc7d22016cb5` (an effects pass that culls triangles, groups of 1024) still does not translate: too large
   for the paired form.
 - Where the frame rate falls, the layer's submitting thread is the limit (refreshing its copies of title memory
