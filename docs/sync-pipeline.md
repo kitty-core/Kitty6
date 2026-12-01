@@ -176,3 +176,21 @@ With the DLSS reserve and the frame-generation markers off by default:
   - Next step: find which call gave the title a null pointer, from the code at that address and what
     the thread called last. The suspects are an allocation or an HLE call that returned nothing
     while free RAM was under 1 GB.
+
+## Run 2026-11-30 night (2 h 23 min, open world; crashed changing trainer settings)
+
+- **The leak is gone.** Private RAM held at 27.4–29.4 GB for the whole run, with no climb after the first
+  10 minutes. Host copies stayed at 6.3–7.5 GB.
+- **No slowdown over time.** Rendered fps by 10-minute block went from 16.2 to 19.9 and stayed in that band
+  through the second hour. Medians in the world: 17.5 fps rendered, frame 57 ms, preparing 31 ms, copies
+  13.8 ms for 56 MB, present 7–16 ms, at 5,400 draws.
+- **Crash: from the trainer, not the renderer.**
+  - The sequence, within 12 seconds: "Pedestrian density 2.0x", "Clock set to 12:25", "Weather held: ON",
+    then "Time frozen".
+  - Half a second after the weather hold, a native the trainer called through ScriptHook VI faulted inside
+    the title (`victory-image+0x29974e8`, reading `0x123`). The stack ran from our tick to `shvi_core`
+    to the native handler at `+0x3cd53ec`.
+  - ScriptHook caught that exception, but the game stopped drawing and ended 33 seconds later.
+  - Not yet known which native it was. The weather call is the same form and hash ScriptHook's own trainer
+    uses. A pedestrian density above 1.0 is the other suspect.
+  - Next step: keep the last few natives the tick called (a breadcrumb), and print them with the crash.
