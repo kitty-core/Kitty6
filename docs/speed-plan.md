@@ -139,3 +139,28 @@ median.
 
 After steps 3–5, preparing should be around 15–18 ms. With the present fixed, that puts the city at 28–32
 fps rendered (about 60 shown with frame generation).
+
+## Status (2026-12-05)
+
+Phase 1 is done from the existing logs (see "Copy census" in `docs/sync-pipeline.md`). On the submitting
+thread's 50 ms a frame (median, waits included):
+
+| | ms |
+|---|---|
+| refreshes (9,000 a frame in 45 flushes, 88% known to copy nothing) | 12 |
+| waiting for flights (fills refused for card steps) | 10 |
+| copies and fills | 2 |
+| planning steps done on the card | 4.5 |
+| asking the write watch | 4.1 |
+| putting the title's bytes under flights' writes | 4.1 |
+| copies in the card's memory | 3.1 |
+
+Checked and ruled out: the 174 MB heap's own refresh is about 0.17 ms each time (2.5 ms a frame in total), so
+the refresh time is per-flush overhead, not one big copy. The low-fps seconds (11 of 1,556) look like the
+median with more draws, not transfer spikes.
+
+Test queue (one run each, existing switches first):
+1. `VICTORY_PLACED_READS=1` + `VICTORY_ASK_FIRST=1`. They show on separate log lines: the waits for flights,
+   and the asking.
+2. `VICTORY_FILL_TITLE=1` (the heap's ring of constants).
+3. Code, decided by a `kitty6-prof` sample of the city: the refresh flush's per-entry cost.
