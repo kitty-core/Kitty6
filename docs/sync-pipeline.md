@@ -284,3 +284,21 @@ the sun-glare runaway seen earlier did not come back in a run with `VICTORY_WALL
 
 Screenshots asked for by a `shot` file are now read back in the present list sent ahead and saved once it has
 run. Reading them back at once, on the present's synchronous list, removed the device in the world twice.
+
+## Where the frame waits now (2026-12-05, the house, about 5,500-10,000 draws)
+
+- `VICTORY_CARD_SPANS=1`: per frame, 19 submissions; the card works about 36 ms and sits idle about
+  36 ms between them (the longest submission is 13-15 ms). The card is not busy all frame: it waits for us.
+- The indirect bench (`indirect::bench`, now with merged and direct cases) on the RTX 4070: one-record
+  executions in clamped windows cost 0.25 us a draw, the same as one execution of many records or direct
+  draws. 10,000 executions are about 2.5 ms, so joining them is not a lever. Only the executions clamped by
+  a pass of their own (about 23 a frame) cost 6.5 us each.
+- `K6_PRESENT_ASIDE=1` (off by default): the frame-generation present runs on the sender thread. Preparing
+  fell from 25 to 19 ms a frame, but the waits for the card grew as much (0-4 to 14-22 ms "on the GPU"),
+  with the same 22 fps. With the present out of the way, the line's thread waits for the card's results of
+  the submission before.
+
+So the frame is a chain: prepare, the card runs, the next submission waits for what it wrote (the
+copy-back, the flights), and so on. Next: split the card's 36 ms by submission (what each one holds: our
+copies, the compare and rehash passes, the title's draws), and cut the waits on results the title doesn't
+read (phase 3, `K6_READ_DETECT`).
