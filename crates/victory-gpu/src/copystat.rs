@@ -272,12 +272,19 @@ pub(crate) fn card_waited(us: u64, what: impl FnOnce() -> String) {
 /// what another has not finished writing.
 pub(crate) fn barrier_test() -> u8 {
     static TEST: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
-    *TEST.get_or_init(|| match std::env::var("VICTORY_BARRIER_TEST").as_deref() {
+    TEST.get_or_init(|| match std::env::var("VICTORY_BARRIER_TEST").as_deref() {
         Ok("groups") => 1,
         Ok("indirect") => 2,
         Ok("both") => 3,
         _ => 0,
-    })
+    }) | ab_barriers()
+}
+
+/// Kitty6: the same two bits flipped while the title runs, by `VICTORY_AB`
+/// naming `K6_BARRIER_GROUPS` and `K6_BARRIER_INDIRECT` (timing only).
+fn ab_barriers() -> u8 {
+    u8::from(crate::ab::pick("K6_BARRIER_GROUPS") == Some(true))
+        | u8::from(crate::ab::pick("K6_BARRIER_INDIRECT") == Some(true)) << 1
 }
 
 /// Per range compared after a submission (start, length): times, and the
