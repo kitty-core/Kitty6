@@ -221,3 +221,31 @@ the bytes the placed copy reads, instead of refusing and waiting. Upstream measu
 back in the boat scene; the skin-noise bug it caused once is guarded since (`PLACED_READER`). If the
 picture holds, the next test is `VICTORY_FILL_TITLE=1` for the heap's ring of constants. After that
 comes asking about the 174 MB heap once a frame instead of once per submission.
+
+## A/B and profile in the city (2026-12-05, 7,000 draws, standing still)
+
+`VICTORY_AB=20,VICTORY_PLACED_READS,VICTORY_ASK_FIRST,VICTORY_FILL_TITLE`, 19 phases (about 6 minutes) after
+reaching the spot:
+
+| switch | mean frame on | off | |
+|---|---|---|---|
+| `VICTORY_PLACED_READS` | 60.5 ms | 59.3 | +1.1 |
+| `VICTORY_ASK_FIRST` | 58.7 | 61.0 | −2.3 (its phases had fewer draws) |
+| `VICTORY_FILL_TITLE` | 59.5 | 60.3 | −0.8 |
+
+None of these is clearly better here. Waits for flights in this spot were only 0.2–0.4 ms a frame with or
+without them, so the 17 ms fill waits of the 2 h 23 min run belong to other scenes (missions, cutscenes).
+`PLACED_READS` did take effect (9–11 fills a frame read by source).
+
+**`kitty6-prof` (30 s, 50 Hz) of the submitting thread (`victory-submit`):**
+- running 42%
+- **waiting on a card fence inside frame generation's present (Streamline DLSS-G → nvapi), 34%**
+- waiting for the wide threads 8%; the guards' lock 4%; `AskedFirst::wait` 3%
+
+The present goes "into the line" of the queues (`queue::behind`), so it runs on the submitting thread. Each
+DLSS-G present takes 11–17 ms (longest 22 ms), and nothing of the next frame is prepared meanwhile. The card
+shows 100% busy at 78 of 215 W, and the relay thread idles about 40 ms a frame waiting for flights: the card's
+queue timeline is long, but not with heavy work.
+
+Next: the same spot with frame generation off, to see what the present costs. After that, a run with
+`VICTORY_GPU_TIMING=1` to see what fills the card's timeline.
