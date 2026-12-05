@@ -194,3 +194,30 @@ With the DLSS reserve and the frame-generation markers off by default:
   - Not yet known which native it was. The weather call is the same form and hash ScriptHook's own trainer
     uses. A pedestrian density above 1.0 is the other suspect.
   - Next step: keep the last few natives the tick called (a breadcrumb), and print them with the crash.
+
+## Copy census (phase 1, from the 2 h 23 min run's own log)
+
+The diagnostics build already logs the census every second (`copystat`, `traffic`, the blame lines);
+no new switch was needed. Medians over 1,556 seconds with 1,000+ draws:
+
+- **One buffer is the traffic.** The title's 174 MB heap at `0x3d80000` is 20.1 of the 22.6 MB sent
+  up a frame (89%), in about 744 pieces. It is refreshed whole about 15 times a frame (once per
+  submission), so the write watch checks 11.1 GB of its pages a frame to find the 20 MB that changed:
+  476 askings, 20 ms on all threads, plus 11 ms of page moves.
+- **The submitting thread waits 11.2 ms a frame for the submission lock.** The holder is a settle:
+  about once every 5 frames, a fill of upload memory reads bytes that flights in the air may still
+  write, and the whole line waits for the card (10 ms a frame on average).
+- **What those waits are for, summed over the run** (ms a frame, from the "waited for flights" lines):
+  - 17.3: a fill reading `0xf0` bytes at `0x98fc54280`, refused for card steps with "a copy at its
+    place in a list writes what it reads"
+  - 7.6: fills in the 174 MB heap (its ring of constants), same refusal
+  - 2.6 blocking fence waits, 1.8 presents and syncs, 1.4 another fill with the same refusal
+- **Other named time:** 10 ms a frame mirroring descriptor records the title copied into its heaps;
+  17 ms of guards and 27 ms of waits for the guards' lock (all threads); 13.9 ms from a present to the
+  title's first list call (the title's own work).
+
+**First test:** `VICTORY_PLACED_READS=1` (foxhound, off by default) does those fills on the card from
+the bytes the placed copy reads, instead of refusing and waiting. Upstream measured 9–14 ms a frame
+back in the boat scene; the skin-noise bug it caused once is guarded since (`PLACED_READER`). If the
+picture holds, the next test is `VICTORY_FILL_TITLE=1` for the heap's ring of constants. After that
+comes asking about the 174 MB heap once a frame instead of once per submission.
