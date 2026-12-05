@@ -152,7 +152,18 @@ pub(crate) fn wanted(n: u64) -> bool {
     // run, so single frames cannot be compared between runs).
     let first = WORLD.load(std::sync::atomic::Ordering::Relaxed);
     let in_world = world_on() && first != u64::MAX && n > first && (n - first).is_multiple_of(8);
-    folder().is_some() && (n.is_power_of_two() || listed(n) || before_world || in_world)
+    folder().is_some() && (n.is_power_of_two() || listed(n) || before_world || in_world || shot_asked())
+}
+
+/// Kitty6: a file named `shot` in the capture folder asks for the next
+/// frame (it is removed when taken), so a driver outside the process can see
+/// menus on demand. Looked for every 16th call at most.
+fn shot_asked() -> bool {
+    static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    if !CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed).is_multiple_of(16) {
+        return false;
+    }
+    folder().is_some_and(|f| std::fs::remove_file(f.join("shot")).is_ok())
 }
 
 /// Saves 8-bit RGBA or BGRA rows (`pitch` bytes apart) as frame `n`.
