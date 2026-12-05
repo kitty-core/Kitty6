@@ -249,3 +249,38 @@ queue timeline is long, but not with heavy work.
 
 Next: the same spot with frame generation off, to see what the present costs. After that, a run with
 `VICTORY_GPU_TIMING=1` to see what fills the card's timeline.
+
+**Follow-ups the same day:**
+- Frame generation off: 19.1 fps rendered against about 17.5 with it on. The card's timeline is the limit,
+  so frame generation stays on.
+- `VICTORY_GPU_TIMING=1` turns off the late wait and times every list on its own (8 fps), so it can't show
+  where a normal frame's time goes.
+
+## Barriers and upstream ports at the house (2026-12-05)
+
+`VICTORY_AB=20,K6_BARRIER_GROUPS,K6_BARRIER_INDIRECT` (timing only: leaving the waits out can show wrong
+pictures):
+
+| phase | mean | median | draws |
+|---|---|---|---|
+| baseline | 55.1 ms | 53.5 | 7,953 |
+| groups' waits left out | 50.4 | 48.7 | 7,392 |
+| indirect waits left out | 54.9 | | |
+| both left out | 50.0 | | 6,658 |
+
+Most of the difference follows the draw count, so barriers aren't the big lever.
+
+Seven upstream speed changes were ported (trustno1 #3818 `VICTORY_RANGE_MEMO` and #3480, foxhound v0.8.2
+`VICTORY_CARD_BATCH`, `VICTORY_GUARD_BATCH` and the refresh helper count, LowSpec-Hound's in-place range merge
+and per-pipeline wakes). Together they cut about 18% of the time per draw.
+
+A second `kitty6-prof` of the submitting thread, with the ports in:
+- running 58%
+- the DLSS-G present fence 15% (was 34%); the guards' lock 0.5% (was 4.1%)
+- waits for the wide threads and for events in `Host::submit`, about 10% each
+
+The house now runs 22 fps at 10,000 draws. Five minutes there with the ports on showed no runaway exposure;
+the sun-glare runaway seen earlier did not come back in a run with `VICTORY_WALLS_TRACE=1`.
+
+Screenshots asked for by a `shot` file are now read back in the present list sent ahead and saved once it has
+run. Reading them back at once, on the present's synchronous list, removed the device in the world twice.
