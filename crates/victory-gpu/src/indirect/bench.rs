@@ -174,6 +174,10 @@ enum Barriers {
     Old,
     /// Readable as arguments until the next clamp, common at the end.
     New,
+    /// As `New`, a window's records in one execution (Kitty6).
+    Merged,
+    /// As `New`, but each draw recorded directly instead (Kitty6: the floor).
+    Direct,
 }
 
 #[test]
@@ -329,6 +333,23 @@ fn bench_indirect_draw_barriers() {
                 .unwrap();
             sig.unwrap()
         };
+        let signature_step = {
+            let arg = D3D12_INDIRECT_ARGUMENT_DESC {
+                Type: D3D12_INDIRECT_ARGUMENT_TYPE_DRAW,
+                ..Default::default()
+            };
+            let desc = D3D12_COMMAND_SIGNATURE_DESC {
+                ByteStride: STEP,
+                NumArgumentDescs: 1,
+                pArgumentDescs: &arg,
+                NodeMask: 0,
+            };
+            let mut sig: Option<ID3D12CommandSignature> = None;
+            device
+                .CreateCommandSignature(&desc, None::<&ID3D12RootSignature>, &mut sig)
+                .unwrap();
+            sig.unwrap()
+        };
         let stamps: ID3D12QueryHeap = {
             let mut heap: Option<ID3D12QueryHeap> = None;
             device
@@ -411,6 +432,16 @@ fn bench_indirect_draw_barriers() {
                 ));
                 state = D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT;
                 list.SetPipelineState(&pso);
+                if barriers == Barriers::Merged {
+                    list.ExecuteIndirect(&signature_step, records, &scratch, 0, None, 0);
+                    continue;
+                }
+                if barriers == Barriers::Direct {
+                    for _ in 0..records {
+                        list.DrawInstanced(3, 1, 0, 0);
+                    }
+                    continue;
+                }
                 for k in 0..records {
                     list.ExecuteIndirect(&signature, 1, &scratch, u64::from(k * STEP), None, 0);
                     if barriers == Barriers::Old {
@@ -451,7 +482,7 @@ fn bench_indirect_draw_barriers() {
         let (old, new) = (&clamps[0], &clamps[1]);
         // The last two keep the budget in the card's memory instead of
         // memory the CPU maps (where the list's budget is now).
-        let cases: [(&str, Barriers, &Clamp, u32, bool); 7] = [
+        let cases: [(&str, Barriers, &Clamp, u32, bool); 9] = [
             ("one at a time, main", Barriers::Old, old, 1, false),
             ("one at a time, this", Barriers::New, new, 1, false),
             ("windows of 32, main", Barriers::Old, old, WINDOW, false),
@@ -459,6 +490,8 @@ fn bench_indirect_draw_barriers() {
             ("windows of 32, this", Barriers::New, new, WINDOW, false),
             ("one at a time, card", Barriers::New, new, 1, true),
             ("windows of 32, card", Barriers::New, new, WINDOW, true),
+            ("windows, merged", Barriers::Merged, new, WINDOW, false),
+            ("windows, direct", Barriers::Direct, new, WINDOW, false),
         ];
         // Warm up, then the cases in turn, so drift falls on all alike.
         for &(_, barriers, clamp, window, card) in &cases {
@@ -489,7 +522,7 @@ fn bench_indirect_draw_barriers() {
                 median(&times[i], 2),
             );
         }
-        for (from, to) in [(0, 1), (2, 3), (3, 4), (2, 4), (1, 5), (4, 6)] {
+        for (from, to) in [(0, 1), (2, 3), (3, 4), (2, 4), (1, 5), (4, 6), (4, 7), (4, 8)] {
             let (a, b) = (median(&times[from], 0), median(&times[to], 0));
             eprintln!(
                 "  {} -> {}: GPU time {:+.1} %",

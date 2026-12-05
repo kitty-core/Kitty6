@@ -3435,7 +3435,7 @@ unsafe impl Send for Handoff {}
 
 /// With [`split_send`]: the submissions published and not taken by [`sender`]
 /// yet, oldest first; how many were published, and how many sent.
-static SENDS: Mutex<(std::collections::VecDeque<Box<Handoff>>, u64, u64)> =
+static SENDS: Mutex<(std::collections::VecDeque<ToSend>, u64, u64)> =
     Mutex::new((std::collections::VecDeque::new(), 0, 0));
 static SENDS_MOVED: std::sync::Condvar = std::sync::Condvar::new();
 
@@ -3444,8 +3444,48 @@ static SENDS_MOVED: std::sync::Condvar = std::sync::Condvar::new();
 /// submissions waited for it ([`wait_sent`]).
 static SEND_STATS: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
 
+/// What [`sender`] does, in order: a published submission, or (Kitty6,
+/// [`present_aside`]) a present.
+enum ToSend {
+    Submission(Box<Handoff>),
+    Present(Box<dyn FnOnce() + Send>),
+}
+
+/// Kitty6 (`K6_PRESENT_ASIDE=1`, with `VICTORY_SUBMIT_SPLIT`): the swap
+/// chain's present, which with frame generation waits 11-17 ms in
+/// Streamline for the card, is done by [`sender`] behind the submissions
+/// published before it, so the line's thread prepares the next frame's
+/// submissions meanwhile (it held the line before: `kitty6-prof` found it
+/// 15-34% of the submitting thread). What is sent after it is sent after it,
+/// as before; the next present waits for it first ([`presents_done`]).
+pub(crate) fn present_aside() -> bool {
+    crate::asked_for!("K6_PRESENT_ASIDE") && split_send()
+}
+
+/// Presents handed to [`sender`], and done by it.
+static PRESENTS: Mutex<(u64, u64)> = Mutex::new((0, 0));
+static PRESENTS_MOVED: std::sync::Condvar = std::sync::Condvar::new();
+
+/// Hands `present` to [`sender`], behind what was published.
+fn publish_present(present: Box<dyn FnOnce() + Send>) {
+    PRESENTS.lock().unwrap_or_else(|e| e.into_inner()).0 += 1;
+    publish_sent(ToSend::Present(present));
+}
+
+/// Waits until every present handed to [`sender`] was done.
+fn presents_done() {
+    let mut presents = PRESENTS.lock().unwrap_or_else(|e| e.into_inner());
+    while presents.0 != presents.1 {
+        presents = PRESENTS_MOVED.wait(presents).unwrap_or_else(|e| e.into_inner());
+    }
+}
+
 /// A submission is published ([`split_send`]): the sender sends it.
 fn publish(handoff: Box<Handoff>) {
+    publish_sent(ToSend::Submission(handoff));
+}
+
+fn publish_sent(sent: ToSend) {
     static STARTED: std::sync::Once = std::sync::Once::new();
     STARTED.call_once(|| {
         if let Err(e) = std::thread::Builder::new().name("victory-send".into()).spawn(sender) {
@@ -3455,7 +3495,7 @@ fn publish(handoff: Box<Handoff>) {
     });
     EVER_PUBLISHED.store(true, Ordering::Relaxed);
     let mut sends = SENDS.lock().unwrap_or_else(|e| e.into_inner());
-    sends.0.push_back(handoff);
+    sends.0.push_back(sent);
     sends.1 += 1;
     drop(sends);
     SENDS_MOVED.notify_all();
@@ -3507,7 +3547,14 @@ fn sender() {
                     sends = SENDS_MOVED.wait(sends).unwrap_or_else(|e| e.into_inner());
                 }
             };
-            host.send_published(*handoff);
+            match handoff {
+                ToSend::Submission(handoff) => host.send_published(*handoff),
+                ToSend::Present(present) => {
+                    present();
+                    PRESENTS.lock().unwrap_or_else(|e| e.into_inner()).1 += 1;
+                    PRESENTS_MOVED.notify_all();
+                }
+            }
             SENDS.lock().unwrap_or_else(|e| e.into_inner()).2 += 1;
             SENDS_MOVED.notify_all();
         }
@@ -11460,6 +11507,8 @@ impl Host {
         let (width, height) = (desc.Width as u32, desc.Height);
         #[cfg(feature = "diagnostics")]
         crate::probe::set_resolution(width, height);
+        // A present handed to the sender is done first (Kitty6).
+        presents_done();
         let mut presenter = self.presenter.lock().unwrap_or_else(|e| e.into_inner());
         if presenter.is_none() {
             *presenter = match self.presenter(width, height, format) {
@@ -11721,7 +11770,32 @@ impl Host {
             }
             #[cfg(feature = "diagnostics")]
             crate::replay::record::present(texture, state);
-            let mut showing = crate::timeline::span("the host's Present");
+            if present_aside() && slot.is_some() && let Some(host) = host() {
+                // Kitty6: by the sender, behind what was published.
+                let (texture, over) = (texture.clone(), overlay.filter(|_| composed).map(|(o, s)| (o.clone(), s)));
+                drop(back);
+                drop(presenter);
+                publish_present(Box::new(move || {
+                    let mut presenter = host.presenter.lock().unwrap_or_else(|e| e.into_inner());
+                    let Some(p) = presenter.as_mut() else { return };
+                    host.show(p, frame, &texture, state_u32, over.as_ref().map(|(o, s)| (o, *s)), (width, height));
+                }));
+            } else {
+                self.show(p, frame, texture, state_u32, overlay.filter(|_| composed), (width, height));
+            }
+            #[cfg(feature = "diagnostics")]
+            return Some(probe.is_some_and(|b| crate::capture::black(&b)));
+            #[cfg(not(feature = "diagnostics"))]
+            Some(false)
+        }
+    }
+
+    /// The swap chain's present of frame `frame` (its copy was sent), with
+    /// frame generation's markers and tags, and the frame meter.
+    fn show(&self, p: &mut Presenter, frame: u64, texture: &ID3D12Resource, state_u32: u32, overlay: Option<(&ID3D12Resource, u32)>, (width, height): (u32, u32)) {
+        let mut showing = crate::timeline::span("the host's Present");
+        // SAFETY: our swap chain; the frame's copy into its buffer was sent.
+        unsafe {
             // A first start's frames that lack the pipelines being made: the
             // last whole picture stays (`crate::pipeline::hold_present`).
             if !crate::pipeline::hold_present() {
@@ -11730,7 +11804,7 @@ impl Host {
                     frame,
                     crate::streamline::Planes {
                         base: (texture, state_u32),
-                        overlay: overlay.filter(|_| composed),
+                        overlay,
                         size: [width, height],
                     },
                 );
@@ -11745,16 +11819,12 @@ impl Host {
                 crate::streamline::present_returned(called);
                 crate::streamline::present_ends(presenting);
             }
-            showing.next("the frame meter");
-            #[cfg(feature = "diagnostics")]
-            p.panel.frame(p.meter.line_due());
-            p.meter.frame(p.hwnd);
-            showing.end();
-            #[cfg(feature = "diagnostics")]
-            return Some(probe.is_some_and(|b| crate::capture::black(&b)));
-            #[cfg(not(feature = "diagnostics"))]
-            Some(false)
         }
+        showing.next("the frame meter");
+        #[cfg(feature = "diagnostics")]
+        p.panel.frame(p.meter.line_due());
+        p.meter.frame(p.hwnd);
+        showing.end();
     }
 
     /// Lets the swap chain and what presents with it go, once everything
