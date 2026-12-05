@@ -152,18 +152,64 @@ pub(crate) fn wanted(n: u64) -> bool {
     // run, so single frames cannot be compared between runs).
     let first = WORLD.load(std::sync::atomic::Ordering::Relaxed);
     let in_world = world_on() && first != u64::MAX && n > first && (n - first).is_multiple_of(8);
-    folder().is_some() && (n.is_power_of_two() || listed(n) || before_world || in_world || shot_asked())
+    folder().is_some() && (n.is_power_of_two() || listed(n) || before_world || in_world || shot_asked(n))
 }
 
 /// Kitty6: a file named `shot` in the capture folder asks for the next
 /// frame (it is removed when taken), so a driver outside the process can see
-/// menus on demand. Looked for every 16th call at most.
-fn shot_asked() -> bool {
-    static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    if !CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed).is_multiple_of(16) {
+/// menus on demand. Looked for every 16th call at most; the frame it was
+/// taken for stays wanted (`wanted` is asked more than once a frame).
+fn shot_asked(n: u64) -> bool {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    static CALLS: AtomicU64 = AtomicU64::new(0);
+    if SHOT_FOR.load(Relaxed) == n {
+        return true;
+    }
+    if !CALLS.fetch_add(1, Relaxed).is_multiple_of(16) {
         return false;
     }
-    folder().is_some_and(|f| std::fs::remove_file(f.join("shot")).is_ok())
+    let taken = folder().is_some_and(|f| std::fs::remove_file(f.join("shot")).is_ok());
+    if taken {
+        SHOT_FOR.store(n, Relaxed);
+    }
+    taken
+}
+
+/// The frame the last `shot` file was taken for.
+static SHOT_FOR: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
+
+/// Kitty6: whether frame `n` is saved only because a `shot` file asked for
+/// it. Such a frame is read back in the present list sent ahead and saved
+/// once that list has run ([`later`], [`landed`]); reading it back at once
+/// on the present's own synchronous list removed the device in the world.
+pub(crate) fn is_shot(n: u64) -> bool {
+    SHOT_FOR.load(std::sync::atomic::Ordering::Relaxed) == n && !n.is_power_of_two() && !listed(n)
+}
+
+/// Shots read back in lists sent ahead: (frame, flight, buffer, footprint).
+static LATER: std::sync::Mutex<Vec<(u64, u64, ID3D12Resource, D3D12_PLACED_SUBRESOURCE_FOOTPRINT)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Keeps a shot read back in a list sent ahead as `flight`, to be saved by
+/// [`landed`] once the card has run it.
+pub(crate) fn later(frame: u64, flight: u64, buffer: ID3D12Resource, footprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT) {
+    LATER.lock().unwrap_or_else(|e| e.into_inner()).push((frame, flight, buffer, footprint));
+}
+
+/// Saves the shots whose flights are at or below `finished`.
+pub(crate) fn landed(finished: u64) {
+    let done: Vec<_> = {
+        let mut later = LATER.lock().unwrap_or_else(|e| e.into_inner());
+        if later.is_empty() {
+            return;
+        }
+        let (done, wait) = std::mem::take(&mut *later).into_iter().partition(|s| s.1 <= finished);
+        *later = wait;
+        done
+    };
+    for (frame, _, buffer, footprint) in done {
+        save_read_back(frame, &buffer, &footprint);
+    }
 }
 
 /// Saves 8-bit RGBA or BGRA rows (`pitch` bytes apart) as frame `n`.
