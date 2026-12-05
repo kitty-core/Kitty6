@@ -30,6 +30,51 @@ struct Copied {
     /// and the asking after which each was ([`Shadow::copy_stale`]). A page
     /// a range holds in part cannot say so in `pages`.
     ranged: [(usize, usize, u64); 2],
+    /// More ranges taken whole, one slot for each by its ends' hash
+    /// ([`range_memo`], [`memo_slot`]); empty with `VICTORY_RANGE_MEMO=0` or
+    /// for a copy of one 4 KiB page or less.
+    memo: Box<[(usize, usize, u64)]>,
+}
+
+impl Copied {
+    /// The latest asking after which a range that holds `[from, to)` was
+    /// taken whole (0: none is known): the two slots or the memo's slot.
+    fn ranged(&self, from: usize, to: usize) -> u64 {
+        let held = |r: &(usize, usize, u64)| if r.0 <= from && to <= r.1 { r.2 } else { 0 };
+        let slots = self.ranged.iter().map(held).max().unwrap_or(0);
+        let memo = self.memo.get(memo_slot(from, to, self.memo.len())).map_or(0, held);
+        slots.max(memo)
+    }
+}
+
+/// Whether a copy remembers more of the ranges it took whole than the last
+/// one and the longest (`ranged`): a slot each in a small table of its own,
+/// picked by the hash of the range's ends ([`memo_slot`]), so that a range
+/// asked for again in the next submission is known as taken whole although
+/// other ranges of the copy were taken in between (`VICTORY_RANGE_MEMO=0`:
+/// the two slots alone, as before).
+///
+/// `copied` notes a page only when a refresh holds all of it, so a 64 KiB
+/// page of one of the title's big buffers whose draws each read a few KB is
+/// never noted and was read again at every refresh unless its range was one
+/// of the two slots. The memo has the same proof as the slots: the range was
+/// taken whole after that asking, and a page written since is copied again.
+/// A slot taken by another range only forgets, which copies as before.
+/// (Ported from trustno1-coder/VIctory-NVIDIA PR #3818, stasadance.)
+fn range_memo() -> bool {
+    crate::toggled!("VICTORY_RANGE_MEMO")
+}
+
+/// Slots of a copy's memo ([`range_memo`]).
+const MEMO_SLOTS: usize = 64;
+
+/// The memo's slot of `[from, to)` among `slots` (a power of two, or 0).
+fn memo_slot(from: usize, to: usize, slots: usize) -> usize {
+    if slots == 0 {
+        return 0;
+    }
+    let h = (from as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (to as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
+    ((h ^ (h >> 29)) as usize) & (slots - 1)
 }
 
 /// A title buffer's host copy.
@@ -3618,7 +3663,11 @@ impl Shadow {
             gpu,
             start,
             len,
-            copied: Mutex::new(Copied { pages: vec![0; pages as usize], ranged: [(0, 0, 0); 2] }),
+            copied: Mutex::new(Copied {
+                pages: vec![0; pages as usize],
+                ranged: [(0, 0, 0); 2],
+                memo: vec![(0, 0, 0); if range_memo() && len > 4096 { MEMO_SLOTS } else { 0 }].into_boxed_slice(),
+            }),
             watched: AtomicU8::new(0),
             pending: Mutex::default(),
             has_pending: std::sync::atomic::AtomicBool::new(false),
@@ -4521,7 +4570,7 @@ impl Shadow {
             return false;
         }
         let copied = self.copied.lock().unwrap_or_else(|e| e.into_inner());
-        let same = crate::watch::nothing_new_in(j, from, to, start / PAGE, &copied.pages, Self::ranged_in(&copied.ranged, from, to));
+        let same = crate::watch::nothing_new_in(j, from, to, start / PAGE, &copied.pages, copied.ranged(from, to));
         #[cfg(feature = "diagnostics")]
         if same {
             use crate::copystat::{C, add};
@@ -4529,12 +4578,6 @@ impl Shadow {
             add(C::Unchanged, (to - from) as u64);
         }
         same
-    }
-
-    /// The latest asking after which a range that holds `[from, to)` was
-    /// taken whole (0: none is known). The caller holds `copied`'s lock.
-    fn ranged_in(ranged: &[(usize, usize, u64); 2], from: usize, to: usize) -> u64 {
-        ranged.iter().filter(|r| r.0 <= from && to <= r.1).map(|r| r.2).max().unwrap_or(0)
     }
 
     /// [`Shadow::update`] of `[from, to)` (inside the buffer) where no
@@ -4784,7 +4827,7 @@ impl Shadow {
         // of the heap's buffer views alone two ends for each of 4,400
         // copies, every frame. A range that was taken whole, and not written
         // since, is as it was.
-        let ranged = if crate::watch::light() { Self::ranged_in(&copied.ranged, from, to) } else { 0 };
+        let ranged = if crate::watch::light() { copied.ranged(from, to) } else { 0 };
         let (mut runs, mut run) = (Vec::new(), None::<(usize, bool)>);
         // Pages taken before and written since: in the order of their runs.
         let mut again_at: Vec<(usize, u64)> = Vec::new();
@@ -4831,6 +4874,11 @@ impl Shadow {
             copied.ranged[0] = (from, to, now);
             if to - from >= copied.ranged[1].1 - copied.ranged[1].0 {
                 copied.ranged[1] = (from, to, now);
+            }
+            // And in the memo, in the range's own slot.
+            let slot = memo_slot(from, to, copied.memo.len());
+            if let Some(m) = copied.memo.get_mut(slot) {
+                *m = (from, to, now);
             }
         }
         drop(copied);
