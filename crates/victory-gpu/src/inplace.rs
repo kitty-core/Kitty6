@@ -300,6 +300,18 @@ static VIEWS: std::sync::RwLock<Views> = std::sync::RwLock::new(Views {
     whole: Vec::new(),
 });
 
+static VIEWS_MIN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(usize::MAX);
+static VIEWS_MAX: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static PAGES_TWICE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn sync_view_bounds(v: &Views) {
+    let min = v.views.first_key_value().map_or(usize::MAX, |(&base, _)| base);
+    let max = v.views.last_key_value().map_or(0, |(&base, &(bytes, _, _))| base.saturating_add(bytes));
+    VIEWS_MIN.store(min, Ordering::Release);
+    VIEWS_MAX.store(max, Ordering::Release);
+    PAGES_TWICE.store(v.pages_twice, Ordering::Release);
+}
+
 fn views() -> std::sync::RwLockReadGuard<'static, Views> {
     VIEWS.read().unwrap_or_else(|e| e.into_inner())
 }
@@ -347,6 +359,7 @@ pub fn title_memory_view(at: usize, len: usize, section: usize, offset: u64) {
             let twice = shown.len() == 2;
             v.pages_twice += usize::from(twice);
         }
+        sync_view_bounds(&v);
     }
     // This view is writable from now on: a guard over the same bytes at
     // another view must look at them again, and the pages are noted written
@@ -383,12 +396,20 @@ pub(crate) fn views_gone(at: usize, len: usize) {
             }
         }
     }
+    sync_view_bounds(&v);
 }
 
 /// The 64 KiB pages of `[start, end)` that the title shows at other
 /// addresses too, in address order, each with those; not the ones it shows
 /// in very many views (`crate::watch::MANY_VIEWS`).
 pub(crate) fn shown_elsewhere(start: usize, end: usize) -> Vec<(usize, Vec<usize>)> {
+    if PAGES_TWICE.load(Ordering::Acquire) == 0 {
+        return Vec::new();
+    }
+    let (min, max) = (VIEWS_MIN.load(Ordering::Acquire), VIEWS_MAX.load(Ordering::Acquire));
+    if min >= max || end <= min || start >= max {
+        return Vec::new();
+    }
     let v = views();
     let mut out = Vec::new();
     if start >= end || v.pages_twice == 0 {
@@ -578,6 +599,10 @@ fn stretch_in(views: &BTreeMap<usize, (usize, usize, u64)>, at: usize, len: usiz
 /// `crate::watch::title_memory_reading`: until it lets go the title sees
 /// the same pages at `at`.
 pub(crate) fn beside(at: usize, len: usize) -> Option<usize> {
+    let end = at.saturating_add(len.max(1));
+    if end <= VIEWS_MIN.load(Ordering::Acquire) || at >= VIEWS_MAX.load(Ordering::Acquire) {
+        return None;
+    }
     let known = {
         let v = views();
         let Cover::Run(section, offset) = cover_in(&v.views, at, len) else {
@@ -614,6 +639,9 @@ pub(crate) fn beside(at: usize, len: usize) -> Option<usize> {
 /// in no view of a section, or in very many. While the caller holds
 /// `crate::watch::title_memory_reading`.
 pub(crate) fn beside_page(page: usize) -> Option<(usize, [usize; 8])> {
+    if page.saturating_add(K64) <= VIEWS_MIN.load(Ordering::Acquire) || page >= VIEWS_MAX.load(Ordering::Acquire) {
+        return None;
+    }
     for asked in [false, true] {
         {
             let v = views();
