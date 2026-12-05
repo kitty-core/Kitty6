@@ -27,6 +27,22 @@ pub(super) struct Spans {
     ticks_per_ms: f64,
     next: usize,
     sums: Sums,
+    /// Kitty6: the lists of the submission each pair of stamps stands
+    /// around, and per [`SIZES`] class the submissions and ticks.
+    sizes: Vec<usize>,
+    by_size: [(u64, u64); 3],
+}
+
+/// Kitty6: classes of submissions by their lists (stamps not counted): at
+/// most two (ours: the card's steps, a copy, a present), up to nine, more.
+const SIZES: [&str; 3] = ["1-2 lists", "3-9 lists", "10+ lists"];
+
+fn size_class(lists: usize) -> usize {
+    match lists {
+        0..=2 => 0,
+        3..=9 => 1,
+        _ => 2,
+    }
 }
 
 // SAFETY: free-threaded objects and a mapping only read behind a lock.
@@ -48,9 +64,9 @@ impl Sums {
     /// A submission that ran from `start` to `end` (card ticks), after those
     /// before it. The start's stamp may be of before the last one's end: the
     /// part before that end is the last one's.
-    fn add(&mut self, start: u64, end: u64) {
+    fn add(&mut self, start: u64, end: u64) -> u64 {
         if start == 0 || end < start {
-            return;
+            return 0;
         }
         let start = start.max(self.last);
         let took = end.saturating_sub(start);
@@ -61,6 +77,7 @@ impl Sums {
         self.busy += took;
         self.longest = self.longest.max(took);
         self.last = end.max(self.last);
+        took
     }
 }
 
@@ -74,7 +91,7 @@ static SPANS_MADE: Mutex<Option<Option<Spans>>> = Mutex::new(None);
 impl Host {
     /// The lists that go in front of and behind a submission about to be
     /// sent to the drawing queue, if stamps are asked for.
-    pub(super) fn span_lists(&self) -> Option<[ID3D12CommandList; 2]> {
+    pub(super) fn span_lists(&self, lists: usize) -> Option<[ID3D12CommandList; 2]> {
         if !on() {
             return None;
         }
@@ -98,7 +115,13 @@ impl Host {
             at.add(1).write_volatile(0);
             read
         };
-        spans.sums.add(start, end);
+        let took = spans.sums.add(start, end);
+        if took > 0 {
+            let class = &mut spans.by_size[size_class(spans.sizes[i])];
+            class.0 += 1;
+            class.1 += took;
+        }
+        spans.sizes[i] = lists;
         Some([spans.lists[2 * i].clone(), spans.lists[2 * i + 1].clone()])
     }
 
@@ -140,6 +163,8 @@ impl Host {
                 ticks_per_ms: self.queue.GetTimestampFrequency()? as f64 / 1000.0,
                 next: 0,
                 sums: Sums::default(),
+                sizes: vec![0; SPANS],
+                by_size: [(0, 0); 3],
             })
         }
     }
@@ -208,6 +233,14 @@ pub(super) fn line(frames: f64) {
         ms(s.between),
         s.longest as f64 / spans.ticks_per_ms
     );
+    // Kitty6: the card's work by the size of the submission.
+    let by = std::mem::take(&mut spans.by_size);
+    let parts: Vec<String> = SIZES
+        .iter()
+        .zip(by)
+        .map(|(name, (n, ticks))| format!("{name}: {:.1} of them, {:.1} ms", n as f64 / frames, ms(ticks)))
+        .collect();
+    tracing::info!("the card's work per frame by the size of the submission: {}", parts.join("; "));
 }
 
 #[cfg(test)]
