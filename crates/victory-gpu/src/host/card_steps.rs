@@ -191,22 +191,43 @@ const PLACED_READER: &str = "a step other than a fill done on the card reads wha
 /// Seen as one character's skin drawn as coloured noise for some seconds in the opening (runs
 /// d1 and rel2b of 2026-11-27, not in v5q and v6q with the same switches).
 fn placed_read_on_cpu(does: &[Does], written: &[(usize, usize)]) -> bool {
-    does.iter().enumerate().any(|(p, d)| {
+    placed_reader(does, written).is_some()
+}
+
+/// Kitty6: what [`placed_read_on_cpu`] found, for the frame line: the kind of
+/// the step that reads the copy's destination ([`READERS`]), and whether it
+/// stands ahead of the copy.
+fn placed_reader(does: &[Does], written: &[(usize, usize)]) -> Option<(usize, bool)> {
+    does.iter().enumerate().find_map(|(p, d)| {
         let Does::Placed { dst, src, len } = *d else {
-            return false;
+            return None;
         };
         if !touches(written, src, src + len) && !touches(written, dst, dst + len) {
-            return false;
+            return None;
         }
         let to = (dst, dst + len);
-        does.iter().enumerate().any(|(i, r)| match *r {
-            Does::Read { from, to: end, .. } => meet((from, end), to),
-            Does::Copy { src, len: n, .. } | Does::Fill { src, len: n, .. } => meet((src, src + n), to),
-            Does::Placed { src, len: n, .. } => i != p && meet((src, src + n), to),
-            _ => false,
-        })
+        does.iter()
+            .enumerate()
+            .find_map(|(i, r)| {
+                let kind = match *r {
+                    Does::Read { from, to: end, .. } => meet((from, end), to).then_some(0),
+                    Does::Copy { src, len: n, .. } => meet((src, src + n), to).then_some(1),
+                    Does::Fill { src, len: n, to: true, .. } => meet((src, src + n), to).then_some(2),
+                    Does::Fill { src, len: n, .. } => meet((src, src + n), to).then_some(3),
+                    Does::Placed { src, len: n, .. } => (i != p && meet((src, src + n), to)).then_some(4),
+                    _ => None,
+                };
+                kind.map(|k| (k, i < p))
+            })
     })
 }
+
+/// Kitty6: the kinds of step [`placed_reader`] tells apart.
+const READERS: [&str; 5] = ["a texture or vertices", "a buffer copy", "a fill", "a fill the card cannot give bytes", "another copy at its place"];
+
+/// Kitty6: per [`READERS`] kind, behind the copy and ahead of it, since the
+/// last frame line.
+static READER_SEEN: [[std::sync::atomic::AtomicU64; 2]; 5] = [const { [const { std::sync::atomic::AtomicU64::new(0) }; 2] }; 5];
 
 /// Why [`plan`] refuses for [`place`].
 const BEHIND_PLACED: &str = "a copy at its place in a list writes what it reads, or reads or writes what it writes";
@@ -980,7 +1001,8 @@ impl Host {
         let mut spent = crate::timeline::span("steps on the card: chosen");
         let (mut does, steps, mut dests) = does_and_fills(written, runs, true);
         let by_source = placed_reads() && read_behind_placed(&mut does, written) > 0;
-        if by_source && placed_read_on_cpu(&does, written) {
+        if by_source && let Some((kind, ahead)) = placed_reader(&does, written) {
+            READER_SEEN[kind][usize::from(ahead)].fetch_add(1, Ordering::Relaxed);
             return Err(PLACED_READER);
         }
         let chosen = plan(&does, stage(), placed_order() || by_source, &mut None)?;
@@ -1267,6 +1289,18 @@ pub(super) fn log(frames: f64) {
     if !refusals.is_empty() {
         let all: Vec<String> = refusals.iter().map(|(why, n)| format!("{:.2} {why}", f64::from(*n) / frames)).collect();
         tracing::info!("submissions refused for the card's steps, per frame: {}", all.join("; "));
+    }
+    // Kitty6: what read a copy at its place's destination, when refused for it.
+    let seen: Vec<String> = READERS
+        .iter()
+        .zip(&READER_SEEN)
+        .filter_map(|(name, n)| {
+            let [behind, ahead] = [n[0].swap(0, Ordering::Relaxed), n[1].swap(0, Ordering::Relaxed)];
+            (behind + ahead > 0).then(|| format!("{name} {:.2} behind it, {:.2} ahead", behind as f64 / frames, ahead as f64 / frames))
+        })
+        .collect();
+    if !seen.is_empty() {
+        tracing::info!("refused for a step reading a copy at its place's destination, per frame, by the step: {}", seen.join("; "));
     }
     let d: Vec<f64> = DONE.iter().map(|d| d.swap(0, Ordering::Relaxed) as f64 / frames).collect();
     tracing::info!(
